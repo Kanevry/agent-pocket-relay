@@ -61,4 +61,5 @@ touch "$R/var/lib/relay/relay.db"
 run --uninstall; [ -f "$R/opt/relay/broker.py" ]; ok "uninstall without --yes changes nothing" $?
 run --uninstall --yes; [ ! -e "$R/opt/relay" ] && [ ! -e "$R/usr/local/sbin/relay-block" ] && [ -f "$R/etc/relay/ssh/host_ca" ] && [ -f "$R/var/lib/relay/relay.db" ]; ok "uninstall removes programs, keeps data" $?
 run --uninstall --purge --yes; [ ! -e "$R/etc/relay" ] && [ ! -e "$R/var/lib/relay" ]; ok "a later --purge still removes keys, token and database" $?
-echo "$((n - failed)) of $n passed"; exit "$((failed > 0))"
+expected=21   # a fixed number, so that a check that no longer runs is noticed
+echo "$((n - failed)) of $n passed"; [ "$n" = "$expected" ] || { echo "FAIL  $expected checks expected"; exit 1; }; exit "$((failed > 0))"

@@ -3,10 +3,11 @@
 
   relay-admin list                    enrolled computers, their ports and what is connected
   relay-admin invite [PERSON]         one-time enrolment code, valid 10 minutes (AUTH_MODE=code)
-  relay-admin block PORT              cut a computer off now and keep it off (same as: relay-block PORT). Its person
-                                      cannot enrol or renew any computer either; others already enrolled stay connected
-  relay-admin unblock PORT            allow both again
-  relay-admin unblock PORT --person-only   the person may enrol again, this computer stays blocked
+  relay-admin block PORT              cut off the person behind this port now: all their computers, and no new ones
+                                      (same as: relay-block PORT). Ends with an error unless nothing is connected any more
+  relay-admin unblock PORT            this computer and its person are allowed again. Their other computers stay
+                                      blocked until you unblock each of them
+  relay-admin unblock PORT --person-only   the person may enrol a new computer, all blocked ones stay blocked
   relay-admin client-config           what a computer needs to know about this gateway
   relay-admin rotate-host-key [CA]    new SSH host key, signed by the host CA (path to its private key)
   relay-admin enforce                 used by relay-enforcer.service: ends tunnels that are no longer valid
@@ -108,37 +109,87 @@ def port_argument(args):
     return int(args[0])
 
 
+def mark(port, text=""):
+    with open(f"{BLOCKED}/{port}", "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def person_behind(port):
+    """(name, all ports of that person). (None, []) if nobody is known there, None if the database cannot be read."""
+    # In a process of its own, because reading the database means giving up root for good.
+    result = run(sys.executable, "-I", os.path.abspath(__file__), "person-behind", str(port))
+    try:
+        name, ports = json.loads(result.stdout)
+        return name, ports
+    except (ValueError, TypeError):
+        return None
+
+
+def print_person(args):
+    rows = database().execute("SELECT id, person FROM machines WHERE subject=(SELECT subject FROM machines WHERE id=?) ORDER BY id",
+                              (int(args[0]) - 20100,)).fetchall()
+    print(json.dumps([rows[-1]["person"] if rows else None, [20100 + r["id"] for r in rows]]))
+
+
+def connected(ports):
+    """Ports from this set with an open connection, whoever holds it."""
+    result = run("ss", "-Htn", "state", "established")
+    if result.returncode:
+        raise OSError("ss failed")
+    return {int(p) for p in re.findall(r"127\.0\.0\.1:(2\d{4})\b", result.stdout)} & ports
+
+
+STOP_ALL = "Stop everything with: systemctl stop relay-sshd relay-broker"
+
+
 def block(args):
-    """The marker alone is enough: broker, sshd and enforcer all check it. No database or list has to be intact."""
+    """The first marker works at once and needs no database: broker, sshd and enforcer check it, and enrolment refuses its
+    person. Then the person's other ports. Success is only reported after two looks a second apart found nothing open."""
     port = port_argument(args)
     os.makedirs(BLOCKED, mode=0o755, exist_ok=True)
-    with open(f"{BLOCKED}/{port}", "w", encoding="utf-8"):
-        pass
-    for _ in range(10):
-        pids = listeners().get(port)
-        if pids is None:
-            print(f"blocked: {port}. Open phone connections end within about 3 seconds.\n"
-                  "Its person cannot enrol again either, until: relay-admin unblock PORT [--person-only]")
-            return
-        end_tunnel(port, pids)
+    new = not os.path.exists(f"{BLOCKED}/{port}")
+    mark(port)
+    quiet, found, ports = 0, None, {port}
+    for _ in range(12):
+        found = person_behind(port)  # every time: an enrolment may just have been finished
+        for p in (found[1] if found else []):
+            if p not in ports:
+                mark(p)
+                ports.add(p)
+        up = {p: pids for p, pids in listeners().items() if p in ports}
+        for p, pids in up.items():
+            end_tunnel(p, pids)
+        quiet = 0 if up or connected(ports) else quiet + 1
+        if quiet == 3:
+            break
         time.sleep(0.5)
-    fail(f"port {port} is marked as blocked, but its tunnel is still up. Stop everything with: systemctl stop relay-sshd")
+    if quiet < 3:
+        fail(f"NOT DONE: marked as blocked ({' '.join(map(str, sorted(ports)))}), but something is still connected. {STOP_ALL}")
+    if found is None:
+        fail(f"NOT DONE: {port} is blocked, but the database cannot be read. Other computers of this person may be connected. {STOP_ALL}")
+    if not found[1]:
+        if new:
+            os.remove(f"{BLOCKED}/{port}")
+        fail(f"NOBODY WAS BLOCKED: no computer is known on port {port}. Find the right one with: relay-admin list")
+    print(f"blocked: {' '.join(map(str, sorted(ports)))} ({found[0]}). Checked: nothing is connected there any more.\n"
+          "This person cannot enrol again either, until: relay-admin unblock PORT [--person-only]")
 
 
 def unblock(args):
     port = port_argument([a for a in args if a != "--person-only"])
-    if "--person-only" in args:
-        if not os.path.exists(f"{BLOCKED}/{port}"):
-            fail(f"{port} was not blocked")
-        with open(f"{BLOCKED}/{port}", "w", encoding="utf-8") as f:
-            f.write("computer only\n")
-        print(f"The person may enrol again. The computer on port {port} stays blocked.")
-        return
-    try:
-        os.remove(f"{BLOCKED}/{port}")
-    except FileNotFoundError:
+    if not os.path.exists(f"{BLOCKED}/{port}"):
         fail(f"{port} was not blocked")
-    print(f"unblocked: {port}. If it is still enrolled, the computer reconnects by itself.")
+    found = person_behind(port)
+    if found is None:
+        fail("the database cannot be read, so the other computers of this person are unknown. Nothing changed")
+    still = {p for p in (port, *found[1]) if os.path.exists(f"{BLOCKED}/{p}")}
+    for p in still:
+        mark(p, "computer only\n")
+    if "--person-only" not in args:
+        os.remove(f"{BLOCKED}/{port}")
+        still.remove(port)
+        print(f"unblocked: {port}. If it is still enrolled, the computer reconnects by itself.")
+    print("The person may enrol again." + (f" Still blocked: {' '.join(map(str, sorted(still)))}" if still else ""))
 
 
 def database():
@@ -165,7 +216,7 @@ def show(_):
         if str(port) in blocked:
             state = "blocked"
         elif m["blocked"]:
-            state = "no member"
+            state = "signed off" if m["blocked"] == "left" else "no member"
         elif m["until"] < time.time():
             state = "expired"
         elif port not in valid:
@@ -186,6 +237,8 @@ def invite(args):
     db = database()
     db.execute("INSERT INTO invites VALUES(?,?,?)", (hashlib.sha256(code.encode()).hexdigest(), person, int(time.time()) + INVITE_S))
     db.commit()
+    if not args:
+        print("No name given, so this computer belongs to “owner”. A block always covers all computers of one name.", file=sys.stderr)
     print(f"Code for {person}, valid once, for {INVITE_S // 60} minutes:\n\n    " + "-".join(re.findall("....", code)) + "\n")
 
 
@@ -227,7 +280,8 @@ def rotate_host_key(args):
 
 
 COMMANDS = {"list": show, "invite": invite, "block": block, "unblock": unblock, "client-config": client_config,
-            "rotate-host-key": rotate_host_key, "enforce": lambda _: enforce()}
+            "rotate-host-key": rotate_host_key, "enforce": lambda _: enforce(),
+            "person-behind": print_person}  # the last one is for block and unblock
 
 if __name__ == "__main__":
     arguments = sys.argv[1:]

@@ -69,8 +69,9 @@ try:
     ok("hello is serialised again, hidden duplicates are gone", orca.hellos[-1].count(b'"v"') == 1)
 
     def answers(*frames):
-        """What comes back for frames after the hello. The fake Orca echoes everything that reaches it."""
-        p = session()
+        """What comes back for frames after the hello. The fake Orca echoes everything that reaches it.
+        answers.cut: did the connection end at once? Silence takes 1.5 s, the regular check of the lists up to 3 s."""
+        p, last = session(), time.monotonic()
         try:
             for opcode, data, fin in frames:
                 p.send(opcode, data, fin=fin)
@@ -80,12 +81,14 @@ try:
         p.sock.settimeout(1.5)
         while (message := p.receive()) is not None:
             got.append(message)
+            last = time.monotonic()
+        answers.cut = time.monotonic() - last < 0.7
         p.close()
         return got
 
     for what, message in (("binary", (2, sealed(2))), ("text", (1, sealed(1))), ("large binary", (2, sealed(2, 200_000))),
                           ("smallest binary", (2, sealed(2, 82))), ("smallest text", (1, sealed(1, 82)))):
-        ok(f"sealed message passes unchanged: {what}", answers((*message, True)) == [message])
+        ok(f"sealed message passes unchanged: {what}", answers((*message, True)) == [message] and not answers.cut)
     first = sealed(2)
     ok("sealed message in fragments passes", answers((2, first, False), (0, b"more", True)) == [(2, first), (0, b"more")])
     ok("ping passes", answers((9, b"", True), (2, first, True)) == [(9, b""), (2, first)])
@@ -93,9 +96,9 @@ try:
     for what, opcode, data in (("a second hello as text", 1, padded), ("JSON as binary", 2, padded), ("Base64 without the structure", 1, base64.b64encode(padded)),
                                ("other version", 2, sealed(2, version=1)), ("other direction", 2, sealed(2, direction=1)),
                                ("kind does not match the frame", 2, sealed(2, kind=0)), ("too short, binary", 2, sealed(2, 81)), ("too short, text", 1, sealed(1, 81))):
-        ok(f"after the hello, not a byte passes: {what}", answers((opcode, data, True)) == [])
-    ok("readable text in a later fragment does not pass", answers((1, sealed(1), False), (0, b"{}", True))[1:] == [])
-    ok("after a refused message nothing passes any more", answers((2, first, True), (1, padded, True), (2, first, True)) in ([], [(2, first)]))
+        ok(f"after the hello, not a byte passes and the connection ends at once: {what}", answers((opcode, data, True)) == [] and answers.cut)
+    ok("readable text in a later fragment does not pass", answers((1, sealed(1), False), (0, b"{}", True))[1:] == [] and answers.cut)
+    ok("after a refused message nothing passes any more", answers((2, first, True), (1, padded, True), (2, first, True)) in ([], [(2, first)]) and answers.cut)
 
     open_ones = [session() for _ in range(3)]
     ok("connection limit per computer", hello(json.dumps(HELLO)) == "404")
@@ -167,4 +170,4 @@ broker = log
 output = broker.stdout.read()
 ok("the log names the unknown field", "unknown fields: shiny" in output)
 ok("the log contains no path", PATH[3:] not in output)
-ok.finish()
+ok.finish(58)

@@ -28,7 +28,7 @@ One file, `server/config.env`: `KEY=value`, no quotes, no spaces. It is read, ne
 
 Fixed on purpose: lists expire after 3 minutes, enforcer and broker check every 3 seconds, an enrolment has 10 minutes and 5 attempts, codes from `invite` are valid once and for 10 minutes.
 
-**Changing `AUTH_MODE` or `GITLAB_URL`** puts every computer out: people are stored together with where they come from. Everybody enrols again.
+**Changing `AUTH_MODE` or `GITLAB_URL`** puts every computer out: people are stored together with where they come from. Everybody enrols again and pairs the phone again: port and address are new. A blocked computer stays blocked, but **a block on a person does not survive the change**, because the gateway cannot know that it is the same person.
 
 ## GitLab
 

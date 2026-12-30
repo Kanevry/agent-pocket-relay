@@ -15,7 +15,7 @@ if [ -s "$W/buttons" ]; then head -1 "$W/buttons"; sed -i '' 1d "$W/buttons"; fi
 S
 stub orca <<'S'
 case "$1" in status) [ -f "$W/orca-off" ] || echo "runtimeReachable: true"; echo "pid: 1" ;;
-  pair) echo "pair $5" >> "$W/log"; echo '{"url":"orca://pair?code=invented"}' ;; esac
+  pair) echo "pair $5" >> "$W/log"; [ "$5" = 127.0.0.1 ] && [ -e "$W/stubborn" ] || echo '{"url":"orca://pair?code=invented"}' ;; esac
 S
 stub launchctl <<'S'
 echo "launchctl $1" >> "$W/log"
@@ -90,6 +90,9 @@ for case in expired:4:60:0 paired:30:60:1 closed:30:1:0; do
   esac && last "pair 127.0.0.1"; ok "pairing window, $name: code is worthless afterwards" $?
 done
 
+world stubborn; enrolled; touch "$W/stubborn"; QR_OPEN=1 client phone > "$W/out" 2>&1; r=$?
+[ "$r" != 0 ] && grep -q "did not confirm" "$W/out"; ok "Orca does not replace the code: error instead of reassurance" $?
+
 world windows; touch "$W/gitlab"
 printf 'Continue~relay.example.org\nYes\nConnect\nContinue~GOOD\n' > "$W/buttons"; QR_OPEN=0 client app </dev/null >/dev/null
 grep -q "open https://relay.example.org/a/k/abc" "$W/log" && [ "$(saved port)" = 20105 ] && last "pair 127.0.0.1"; ok "app: set up, sign in, connect, pair" $?
@@ -106,4 +109,5 @@ ok "websocket: leads to that port, shows the address, leaves Orca alone" $?
 
 app=$("$C/build-app.sh" "$T/build"); [ -x "$app/Contents/MacOS/start" ] && cmp -s "$C/pocket-relay" "$app/Contents/Resources/pocket-relay"; ok "the app can be built" $?
 DIALOG_IMAGE="$T/code.png" /usr/bin/osascript -l JavaScript "$C/dialog.js" code Title Text OK </dev/null >/dev/null; [ -s "$T/code.png" ]; ok "windows can be drawn" $?
-echo "$((n - failed)) of $n passed"; exit "$((failed > 0))"
+expected=37   # a fixed number, so that a check that no longer runs is noticed
+echo "$((n - failed)) of $n passed"; [ "$n" = "$expected" ] || { echo "FAIL  $expected checks expected"; exit 1; }; exit "$((failed > 0))"

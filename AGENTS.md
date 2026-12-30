@@ -86,7 +86,7 @@ The **user** runs `./pocket-relay pair`, scans the code, and presses Enter once 
 
 With the phone connected, run `sudo relay-block PORT` on the server.
 
-- Expect: `blocked: PORT`, and the phone loses its connection within seconds.
+- Expect: `blocked: PORT … Checked: nothing is connected`, and the phone loses its connection within seconds.
 - Then `sudo relay-admin unblock PORT`. The computer reconnects by itself.
 
 ## Change a setting
@@ -97,9 +97,10 @@ Edit `server/config.env`, run `sudo ./install.sh` to see the plan, then `--yes` 
 
 ```bash
 for t in tests/test_*.py; do python3 "$t" || echo "FAILED: $t"; done
+for t in tests/test_*.sh; do "$t" || echo "FAILED: $t"; done
 ```
 
-Each file ends with `N of N passed`. `test_end_to_end.py` needs nginx and sshd and otherwise prints `SKIPPED`, which is not a pass. Run it on Linux: the operator commands use `ss`.
+Each file ends with `N of N passed` and knows how many checks it must have; adapt that number when you add one. `test_end_to_end.py` needs nginx and sshd and otherwise prints `SKIPPED`, which is not a pass. Run it on Linux: the operator commands use `ss`.
 
 ## Common traps
 

@@ -7,10 +7,10 @@ All commands run on the gateway unless noted. `cd` into `server/` of this reposi
 | know whether it works | `sudo ./install.sh --check` |
 | see who is connected | `sudo relay-admin list` |
 | let a computer in (mode `code`) | `sudo relay-admin invite [NAME]` |
-| cut a computer off | `sudo relay-block PORT` |
+| cut off a person with all their computers | `sudo relay-block PORT` (any of their ports) |
 | change a setting or update | [below](#change-a-setting-or-update) |
 
-States in `list`: `connected`, `offline` (valid, no tunnel), `on hold` (GitLab has not confirmed the person yet, or the lists are not current), `expired`, `no member`, `blocked`.
+States in `list`: `connected`, `offline` (valid, no tunnel), `on hold` (GitLab has not confirmed the person yet, or the lists are not current), `expired`, `no member`, `signed off`, `blocked`.
 
 ## Lost phone
 
@@ -18,15 +18,17 @@ States in `list`: `connected`, `offline` (valid, no tunnel), `on hold` (GitLab h
 2. In Orca under *Settings, Mobile*: remove the device. **A new QR code does not lock out a phone that is already paired.**
 3. `pocket-relay on` again. If somebody may have seen the address, on a Mac: `pocket-relay new-address`.
 
-No access to the computer? `sudo relay-block PORT` on the gateway.
+No access to the computer? `sudo relay-block PORT` on the gateway. That cuts off all computers of its person, see below.
 
 ## Lost computer, or a person leaves
 
 1. Mode `gitlab`: remove the person from the group. All their computers are cut off after about a minute.
-2. `sudo relay-block PORT` for each computer. It works at once and does not need an intact database. **The person cannot enrol or renew any computer** while one of theirs is blocked; those already enrolled stay connected.
-3. Somebody who stays and gets a new computer: once their GitLab sessions are ended and the password is changed, `sudo relay-admin unblock PORT --person-only`. The old computer stays blocked.
+2. `sudo relay-block PORT` with any port of that person, an old one is fine. It cuts off **all their computers** and keeps them from enrolling, then checks that nothing is connected any more.
+   **Read what it says.** Only `blocked: … Checked: nothing is connected` is success. `NOT DONE` or `NOBODY WAS BLOCKED` is an error (exit code 1): do what the message says, or pull the emergency brake.
+3. Somebody who stays: once their GitLab sessions are ended and the password is changed, `sudo relay-admin unblock PORT --person-only`. They may enrol a new computer; all blocked ones stay blocked. Take back each of their other computers with `sudo relay-admin unblock PORT`, after looking at `relay-admin list`: is there one they do not know?
 
-`sudo relay-admin unblock PORT` takes the whole block back.
+The port that was named is blocked even if the database is damaged. The person's other computers are found through the database.
+In mode `code`, a person is the name you gave with `invite`. Without a name everybody is `owner`, and a block takes them all.
 
 **Emergency brake for everybody:** `sudo systemctl stop relay-sshd relay-broker`
 
@@ -76,7 +78,7 @@ Computers accept the new key without any change. An SSH CA cannot recall the old
 
 1. Copy `host_ca` and `host_ca.pub` to `/etc/relay/ssh/` on the new server (owner root; mode 600 for `host_ca`, 644 for `host_ca.pub`) **before** the first `install.sh --yes`.
 2. Point DNS to the new server before installing, otherwise there is no certificate.
-3. To keep enrolments: stop `relay-enroll` on both servers, copy `/var/lib/relay/relay.db` (owner `relay`, mode 600) and the files in `/etc/relay/blocked/`, start `relay-enroll` on the new one.
+3. To keep enrolments **and blocks on people**: stop `relay-enroll` on both servers, copy all of `/var/lib/relay/relay.db*` (owner `relay`) and the files in `/etc/relay/blocked/`, start `relay-enroll` on the new one. `relay.db` alone is not enough: recent entries are in `relay.db-wal`.
 
 Without step 3 every computer enrols again and every phone is paired again. This procedure has not been rehearsed yet.
 
@@ -87,7 +89,15 @@ From another machine, every few minutes: `https://<gateway>/a/health` answers `o
 - `hello rejected, unknown fields`: an app update needs a [look](troubleshooting.md#after-an-app-update-nobody-gets-in)
 - `no usable answer from the identity provider`: after `GRACE_MINUTES` nobody gets in
 
-Back up `/var/lib/relay/relay.db` and `/etc/relay` if enrolling again would be a nuisance. The backup contains names and private keys.
+## Back up
+
+Without a backup everybody enrols again, and blocks on people are lost (blocked computers are kept in `/etc/relay/blocked`). The service stops for a second, tunnels stay up:
+
+```bash
+sudo sh -c 'umask 077; systemctl stop relay-enroll; tar -C / -czf /root/relay-backup.tar.gz var/lib/relay etc/relay; systemctl start relay-enroll'
+```
+
+Copy whole directories, never `relay.db` alone: SQLite keeps recent entries in `relay.db-wal`. The backup contains names, private keys and the GitLab token. To restore: stop `relay-enroll`, unpack with `sudo tar -C / -xzpf`, start it again. Old lists in it have expired by themselves.
 
 ## Uninstall
 

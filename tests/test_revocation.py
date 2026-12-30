@@ -1,6 +1,7 @@
-"""Whoever lost access does not come back by a detour. Each check failed before the matching fix."""
+"""Whoever lost access does not come back by a detour. Most checks failed before the matching fix."""
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -37,12 +38,14 @@ def test_block():
     ok("M1 a blocked computer cannot sign off", left[0] == 403)
     ok("M1 a blocked computer with an open GitLab session gets no new port", enrol(1)[0] == 403)
     ok("M1 nor with a new key", enrol(3)[0] == 403)
-    ok("M1 the person's other computer stays connected", wait_for(lambda: g.ports() == {desktop["port"]}, 3) and not time.sleep(1.5) and g.ports() == {desktop["port"]})
+    ok("M1 the person's other computer is cut off as well", wait_for(lambda: not g.ports(), 3) and g.lookup(key(2)) == "")
     person(8)
     ok("M1 other people are not affected", enrol(4)[0] == 200)
     person(7)
     g.admin("unblock", str(laptop["port"]), "--person-only")
-    ok("M1 after unblocking the person: new computer yes, the blocked one no", enrol(3)[0] == 200 and enrol(1)[0] == 403)
+    ok("M1 after unblocking the person: new computer yes, the blocked ones no", enrol(3)[0] == 200 and enrol(1)[0] == 403 and enrol(2)[0] == 403)
+    g.admin("unblock", str(desktop["port"]))
+    ok("M1 the other computer comes back when it is unblocked, the first one does not", wait_for(lambda: desktop["port"] in g.ports(), 3) and laptop["port"] not in g.ports())
     g.start(RETENTION_S=0, VALID_S=1)
     enrol(5)
     time.sleep(3)
@@ -55,6 +58,40 @@ def test_block():
     http_call("/a/leave", {"address": r["address"], "key": key(1)})
     ok("M1 mode code: blocked, even with a fresh code and a new key", finish(new(1), invite(g))[0] == 403 and finish(new(2), invite(g))[0] == 403)
     ok("M1 mode code: other people are not affected", finish(new(3), invite(g, "bob"))[0] == 200)
+
+
+def test_stolen_laptop():
+    """The thief signs off and enrols again before the operator blocks the only port they know."""
+    g = gateway()
+    person(7)
+    before = enrol(1)[1]
+    http_call("/a/leave", {"address": before["address"], "key": key(1)})
+    after = enrol(2)[1]
+    ok("theft: signed off and enrolled again on another port", after["port"] != before["port"] and g.ports() == {after["port"]})
+    person(8)
+    other = enrol(4)[1]["port"]
+    person(7)
+    result = g.admin("block", str(before["port"]))
+    ok("theft: blocking the old port reports the new one", result.returncode == 0 and str(after["port"]) in result.stdout)
+    ok("theft: the new port is cut off, other people are not", g.lookup(key(2)) == "" and wait_for(lambda: g.ports() == {other}, 3))
+    ok("theft: no third way in", enrol(3)[0] == enrol(2)[0] == enrol(1)[0] == 403)
+    person(9)
+    mine = enrol(5)[1]
+    http_call("/a/leave", {"address": mine["address"], "key": key(5)})
+    ok("signing off and on with the same key: a new address", enrol(5)[1]["address"] not in (None, mine["address"]))
+    http_call("/a/leave", {"address": mine["address"], "key": key(5)})
+
+    result = g.admin("block", "25555")
+    ok("a port nobody has: error, and no claim that anybody was blocked", result.returncode != 0 and "NOBODY" in result.stderr and not result.stdout and "25555" not in os.listdir(g.etc + "/blocked"))
+    with open(g.etc + "/ss.real", "w") as f:
+        f.write(f"ESTAB 0 0 127.0.0.1:{other} 127.0.0.1:40000\n")
+    result = g.admin("block", str(other), ss=f"cat {g.etc}/ss.real")
+    ok("a connection that stays open: error, no success message", result.returncode != 0 and "NOT DONE" in result.stderr and not result.stdout)
+    g.admin("unblock", str(other))
+    stop(g.process)
+    os.rename(g.data + "/relay.db", g.data + "/gone")
+    result = g.admin("block", str(other))
+    ok("database unreadable: this port is blocked, but no success message", result.returncode != 0 and "NOT DONE" in result.stderr and str(other) in os.listdir(g.etc + "/blocked"))
 
 
 def test_removed_person():
@@ -96,6 +133,22 @@ def test_changed_provider():
     g.mode = "gitlab"
     g.start()
     ok("M3 switched to GitLab: computers from codes are out", not wait_for(lambda: g.ports(), 3))
+
+    g = gateway()
+    enrol(1)
+    stop(g.process)
+    db = sqlite3.connect(g.data + "/relay.db")
+    db.execute("UPDATE machines SET subject=?", (f"gitlab:{GITLAB}:8443:7",))
+    db.commit()
+    db.close()
+    g.start()
+    ok("M3 the same host with another port is another GitLab", not wait_for(lambda: g.ports(), 3))
+    status, r = enrol(1)
+    ok("M3 its people can enrol again with the same key, on a new port and address", status == 200 and r["address"] and r["port"] == 20102 and wait_for(lambda: g.ports() == {20102}, 3))
+    g.admin("block", str(r["port"]))
+    g.mode = "code"
+    g.start()
+    ok("M3 a blocked key stays blocked after the change", finish(new(1), invite(g, "alice"))[0] == 403)
     return port
 
 
@@ -147,7 +200,7 @@ def test_account_rules():
 
 
 try:
-    for test in (test_block, test_removed_person, test_changed_provider, test_lesser, test_account_rules):
+    for test in (test_block, test_stolen_laptop, test_removed_person, test_changed_provider, test_lesser, test_account_rules):
         try:
             test()
         except Exception as e:  # against an old copy the rest should still run
@@ -155,4 +208,4 @@ try:
         fake.update(member=200, cut=(), refuse=(), user={}, state="active", nonce=None)
 finally:
     stop(*(g.process for g in gateways))
-ok.finish()
+ok.finish(42)

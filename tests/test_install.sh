@@ -68,4 +68,5 @@ if [ "$(id -u)" != 0 ]; then
     out=$(/bin/bash "$I" --config "$T/code.env" $mode 2>&1); [ $? = 1 ] && [[ "$out" == *root* ]]; ok "without root, '${mode:-no option}' stops" $?
   done
 fi
-echo "$((n - failed)) of $n passed"; exit "$((failed > 0))"
+expected=32; if [ "$(id -u)" = 0 ]; then expected=28; fi   # a fixed number, so that a check that no longer runs is noticed
+echo "$((n - failed)) of $n passed"; [ "$n" = "$expected" ] || { echo "FAIL  $expected checks expected"; exit 1; }; exit "$((failed > 0))"

@@ -17,7 +17,7 @@ Your coding agents run on your computer. You leave the desk, an agent finishes o
 - **Your own path.** Traffic passes through a server you control.
 - **Nothing to open at home.** Your computer only makes an outgoing connection, over port 443.
 - **You decide who gets in.** Computers join through GitLab sign-in or a one-time code. Each gets its own secret address.
-- **A quick way out.** One command blocks a computer and cuts open connections within seconds.
+- **A quick way out.** One command blocks a person with all their computers, cuts open connections within seconds, and checks that it worked.
 
 It is made for desktop tools that run coding agents and can be controlled over WebSocket. [Orca](https://github.com/stablyai/orca) is the reference.
 
@@ -128,7 +128,7 @@ Details and limits: [threat model](docs/threat-model.md).
 |---|---|
 | Tried for real | A first version of this design with Orca, two small Ubuntu VMs, one Mac and one iPhone with the regular store app |
 | Automated tests | Broker, enrolment and the whole chain on one machine, against a fake Orca and a fake GitLab |
-| Not tested yet | This packaged installer on a real server, Android, Windows, many computers at once, a deliberately malicious gateway, other tools |
+| Not tested yet | The packaged installer on a server that stays in use (it runs on a fresh Ubuntu 24.04 machine in CI: install, enrol, tunnel, block, uninstall), Android, Windows, many computers at once, a deliberately malicious gateway, other tools |
 
 **T3 Code and similar tools:** the pattern is meant for them too, but they are not tested yet. Reports welcome. T3 Code already offers [its own remote access](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md), including LAN, Tailscale and SSH. This gateway forwards only WebSocket connections, always to the path `/`. Tools that also need web pages or an HTTP API will not work as is.
 
@@ -141,6 +141,8 @@ Details and limits: [threat model](docs/threat-model.md).
 **I paired over LAN and now it fails away from home. Why?** In our test, pairing over LAN replaced the other route. Run `./pocket-relay pair` (Linux) or `./pocket-relay phone` (Mac) and scan again.
 
 **I lost my phone. What now?** Run `./pocket-relay off`, remove the phone in Orca under Settings, Mobile, then connect again. If you cannot reach the computer, block it on the server.
+
+**Orca lists several phones and I only have one. Why?** Every pairing over a new route can leave an entry. Remove the ones you do not recognise under Settings, Mobile. If in doubt, remove all and pair once more.
 
 **How long does access last?** 30 days by default (`VALID_HOURS`). On Linux, renew with `./pocket-relay on --renew`. The address stays the same, so the phone stays paired.
 

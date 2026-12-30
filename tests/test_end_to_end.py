@@ -283,6 +283,29 @@ try:
     write(tmp + "/ports", str(port))
     good = tunnel()
     ok("enrolled again, connected again", wait_for(lambda: listens(port)))
+
+    # ---- The stolen laptop: signed off and enrolled again with a new key, then the operator blocks the port they know
+    known = port
+    client("remove")
+    client("setup", DOMAIN)
+    code = re.search(r"([A-Z2-7]{4}-){3}[A-Z2-7]{4}", admin("invite").stdout)[0]
+    client("on", f"--local-port={orca.port}", answers=code + "\n")
+    port, address = int(read(home + "/.config/pocket-relay/port")), read(home + "/.config/pocket-relay/address").strip()
+    write(tmp + "/ports", str(port))
+    good = tunnel()
+    wait_for(lambda: listens(port))
+    p, start = phone(address), time.time()
+    ok("theft: connected on another port", port != known and p.status == "101")
+    result = admin("block", str(known))
+    ok("theft: blocking the old port ends the new tunnel", result.returncode == 0 and not listens(port) or print(result))
+    ok("theft: the phone is cut", p.receive() is None)
+    print(f"      after {time.time() - start:.1f} s, including two seconds of checking")
+    ok("theft: the computer cannot return", tunnel().wait(20) != 0)
+    admin("unblock", str(known))
+    admin("unblock", str(port))
+    wait_for(lambda: f'": {port}' in read(data + "/keys.json"), 5)
+    good = tunnel()
+    ok("theft: found again and unblocked, it is back", wait_for(lambda: listens(port)))
     stop(running[0])
     write(data + "/routes.json", "{broken")
     ok("enrolment dead, list broken: the enforcer ends the tunnel", wait_for(lambda: not listens(port), 8))
@@ -292,4 +315,4 @@ try:
     ok("client: remove works without the gateway", result.returncode == 0 and "does not answer" in result.stdout and not os.path.exists(home + "/.config/pocket-relay/id_ed25519"))
 finally:
     stop(*reversed(running))
-ok.finish()
+ok.finish(43)

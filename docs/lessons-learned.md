@@ -25,6 +25,7 @@ What cost us time while building this. Most of it applies to any self-made tunne
 **Access**
 - **Our first block command reported success and blocked nothing**: it edited a file nobody read any more. Test a block with a live connection.
 - **The next one could be walked around.** It blocked the port, and whoever held the stolen laptop just enrolled again. Block key and person.
+- **The third one missed a thief who was faster.** They signed off and enrolled again first, so the operator blocked an old port, and the command said all was well. Now it finds the person behind the port, takes all their computers, looks again, and ends with an error if it cannot be sure.
 - **Check when the code is used, not only when it is issued.** Minutes lie in between, enough to be removed from the group.
 - **Restart from a note on disk, not from memory.** An installer that stops halfway otherwise sees new files next time and believes all is well, while the old service keeps running.
 - **A list without an expiry date can be valid forever.** When the service that writes it dies, nobody is removed any more. Write the date into the list and let every reader check it.

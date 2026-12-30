@@ -171,8 +171,9 @@ phone() {
     if [ "$seen" -ge 3 ]; then break; fi
   done
   pkill -P "$w" 2>/dev/null || true; kill "$w" 2>/dev/null || true; { wait "$w"; } 2>/dev/null || true
-  pairing_link 127.0.0.1 >/dev/null; trap - EXIT
-  if [ "$seen" -ge 3 ]; then tell "Your phone is connected" "If it knew this Mac already, no new entry appears. The code is no longer valid."
+  link=$(pairing_link 127.0.0.1); trap - EXIT
+  [ -n "$link" ] || die "Orca did not confirm that the code was replaced. It may still work. Quit Orca, or connect a phone again."
+  if [ "$seen" -ge 3 ]; then tell "Your phone is connected" "If it knew this Mac already, no new entry appears. Orca has replaced the code with a new one."
   elif [ "$i" -ge "$limit" ]; then tell "The code has expired" "Start again when you want to connect your phone."; fi
 }
 

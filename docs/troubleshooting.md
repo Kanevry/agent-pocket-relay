@@ -68,7 +68,7 @@ Do not switch to `PROFILE=websocket` for this. That turns off the whole check.
 
 | Message | Meaning |
 |---|---|
-| `blocked by the operator` | This computer, or another one of the same person, is blocked. See [lost computer](operations.md#lost-computer-or-a-person-leaves). |
+| `blocked by the operator` | The person is blocked, with all their computers. See [lost computer](operations.md#lost-computer-or-a-person-leaves). |
 | `no longer a member` | Removed from the group since signing in |
 | "Please switch on two-factor authentication" although it is on | GitLab did not deliver the field, or the application lacks the scope `read_user` |
 | Everybody has to enrol again | `AUTH_MODE` or `GITLAB_URL` was changed |

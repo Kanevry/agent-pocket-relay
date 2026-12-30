@@ -9,7 +9,7 @@ AUTH_MODE=gitlab  The browser signs in to GitLab; the code appears there. Direct
 AUTH_MODE=code    No identity provider. The operator creates a one-time code with `relay-admin invite`.
 
 People are stored together with where they come from. After a change of AUTH_MODE or GITLAB_URL, everybody has to enrol
-again. A port blocked by the operator also blocks its key and its person from enrolling.
+again and gets a new port and address. A port blocked by the operator also blocks its key and its person from enrolling.
 
 Writes routes.json (broker) and keys.json (sshd). Both carry an expiry of their own, so access ends even if this service
 hangs. Secret paths are stored as hashes, personal tokens not at all. Standard library only.
@@ -88,7 +88,7 @@ class GitLab:
             self.token = f.read().strip()
 
     def owns(self, subject):
-        return subject.startswith(f"gitlab:{self.url}:")
+        return re.fullmatch(re.escape(f"gitlab:{self.url}:") + "[0-9]+", subject) is not None  # not just the beginning: a port may follow
 
     def get(self, path):
         request = urllib.request.Request(f"{self.url}/api/v4/groups/{urllib.parse.quote(self.group, safe='')}{path}",
@@ -322,16 +322,21 @@ def finish(d):
     with lock:
         now = int(time.time())
         old = db.execute("SELECT * FROM machines WHERE key=?", (r["key"],)).fetchone()
-        if old and old["subject"] != subject:
-            raise Refused(403, "this key belongs to somebody else")
         if person_blocked(subject, r["key"]):
             raise Refused(403, "blocked by the operator")
+        if old and old["subject"] != subject:
+            if provider.owns(old["subject"]):
+                raise Refused(403, "this key belongs to somebody else")
+            # From before a change of AUTH_MODE or GITLAB_URL, valid for nobody now. Never hand on its port or address:
+            # a public key proves nothing, and the old computer may still be trying to connect.
+            db.execute("DELETE FROM machines WHERE id=?", (old["id"],))
+            old = None
         others = db.execute("SELECT count(*) FROM machines WHERE subject=? AND key!=? AND blocked IS NULL AND until>?",
                             (subject, r["key"], now)).fetchone()[0]
         if others >= PER_PERSON:
             raise Refused(403, f"at most {PER_PERSON} computers per person")
         path = "/r/" + secrets.token_urlsafe(32)
-        keep = bool(old) and d.get("new_address") is not True  # renewal: the phone stays paired
+        keep = bool(old) and old["blocked"] != "left" and d.get("new_address") is not True  # renewal: the phone stays paired
         db.execute("""INSERT INTO machines(subject,person,name,key,route,since,until) VALUES(?,?,?,?,?,?,?)
             ON CONFLICT(key) DO UPDATE SET name=excluded.name, route=excluded.route, since=excluded.since,
             until=excluded.until, blocked=NULL""",
@@ -348,14 +353,19 @@ def finish(d):
 
 
 def leave(d):
-    """The computer gives up its own enrolment. It proves itself with the secret path, which only it knows."""
+    """The computer gives up its own enrolment. It proves itself with the secret path, which only it knows.
+
+    The entry stays until RETENTION_S is over: a thief could sign off and enrol again, and the operator, who knows the old
+    port, must still find the person behind it."""
     path = urllib.parse.urlsplit(str(d["address"])).path
     with lock:
         m = db.execute("SELECT id FROM machines WHERE key=?", (str(d["key"]),)).fetchone()
         blocked = blocked_ports()
         if blocked is None or (m and str(port_of(m["id"])) in blocked):
             raise Refused(403, "blocked by the operator")
-        n = db.execute("DELETE FROM machines WHERE route=? AND key=?", (sha(path), str(d["key"]))).rowcount
+        now = int(time.time())
+        n = db.execute("UPDATE machines SET blocked='left', until=min(until, ?), route=? WHERE route=? AND key=?",
+                       (now, sha(secrets.token_urlsafe(32)), sha(path), str(d["key"]))).rowcount
         db.commit()
         write_lists()
     return {"removed": n}

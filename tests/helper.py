@@ -25,9 +25,12 @@ class Checks:
         if not passed:
             self.failed.append(what)
 
-    def finish(self):
+    def finish(self, expected):
+        """The number is fixed, so that a check that silently no longer runs is noticed."""
         print(f"{self.total - len(self.failed)} of {self.total} passed")
-        sys.exit(bool(self.failed) or not self.total)
+        if self.total != expected:
+            print(f"FAIL  {expected} checks expected")
+        sys.exit(bool(self.failed) or self.total != expected)
 
 
 def free_port():

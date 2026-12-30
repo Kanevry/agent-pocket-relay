@@ -10,9 +10,8 @@ After=network-online.target
 EnvironmentFile=%h/.config/pocket-relay/tunnel.env
 ExecStart=/usr/bin/ssh -F none -N -T -p ${GATEWAY_PORT} -i %h/.config/pocket-relay/id_ed25519 -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no -o UpdateHostKeys=no -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=${GATEWAY} -o UserKnownHostsFile=%h/.config/pocket-relay/known_hosts -o GlobalKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -R 127.0.0.1:${REMOTE_PORT}:127.0.0.1:${LOCAL_PORT} relay-tunnel@${GATEWAY}
 Restart=always
-RestartSec=5
-RestartSteps=6
-RestartMaxDelaySec=300
+# Always the same pause. With RestartSteps systemd never counts back, and a computer would stay away for minutes.
+RestartSec=20
 NoNewPrivileges=yes
 
 [Install]

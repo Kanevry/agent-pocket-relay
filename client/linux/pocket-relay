@@ -168,8 +168,10 @@ def pair(_):
         subprocess.run([qr, "-t", "ansiutf8"], input=link, text=True, check=True)
         input("In the phone app: Pair a new computer. Press Enter when the computer shows up there. ")
     finally:
-        pairing_link("127.0.0.1")  # replaces the open code, so the one on screen is worthless now
-    print("\033[2J\033[HThe code is no longer valid.")
+        replaced = pairing_link("127.0.0.1")  # a new code takes the place of the one on screen
+    if not replaced:
+        fail("Orca did NOT confirm that the code was replaced. It may still work. Quit Orca, or run `pocket-relay pair` again.")
+    print("\033[2J\033[HOrca has replaced the code you just saw with a new one.")
 
 
 def status(_):

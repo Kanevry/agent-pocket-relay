@@ -53,6 +53,7 @@ def test_gitlab(g):
     ok("broken requests: 400", [http_call("/a/new", d)[0] for d in ({}, {"key": "ssh-rsa A", "name": "x"}, [])] == [400] * 3)
     ok("client configuration", http_call("/a/client-config")[1] == "GATEWAY=127.0.0.1\nHOST_CA=ssh-ed25519 AAAAfake\nPROFILE=orca\n")
 
+    fake["sub"] = 8  # a block takes all computers of a person, so this one belongs to somebody else
     _, r = enrol(5)
     ok("block: works", r["port"] in g.ports() and g.admin("block", str(r["port"])).returncode == 0 and g.lookup(key(5)) == "")
     ok("block: gone from the list and stays away", wait_for(lambda: r["port"] not in g.ports(), 3) and not time.sleep(2.2) and r["port"] not in g.ports())
@@ -69,7 +70,7 @@ def test_gitlab(g):
     ok("leave: wrong address removes nothing", json.loads(http_call("/a/leave", {"address": "wss://x/r/y", "key": key(5)})[1])["removed"] == 0)
     ok("leave: the computer can give up its place", json.loads(http_call("/a/leave", {"address": r["address"], "key": key(5)})[1])["removed"] == 1 and r["port"] not in g.ports())
 
-    fake["member"] = 500
+    fake.update(sub=7, member=500)
     time.sleep(2)
     ok("short GitLab outage: stays connected", g.ports() == {20101})
     ok("long outage: nothing is valid", wait_for(lambda: not g.ports(), 5))
@@ -139,4 +140,4 @@ try:
     test_code(gateways[1])
 finally:
     stop(*(g.process for g in gateways))
-ok.finish()
+ok.finish(65)
