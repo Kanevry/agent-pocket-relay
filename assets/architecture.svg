@@ -14,8 +14,8 @@
 <text class="h" x="480" y="110">Your server</text>
 </g>
 <g stroke="#f2a65a" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M364 152l7 7 12-14M364 238l7 7 12-14M364 294l7 7 12-14"/></g>
-<text class="s" x="398" y="160" style="fill:#fbf6ec">sign-in by GitLab</text><text class="s" x="398" y="190" style="fill:#fbf6ec">or one-time code</text>
-<text class="s" x="398" y="246" style="fill:#fbf6ec">secret address</text>
+<text class="s" x="398" y="160" style="fill:#fbf6ec">computer: sign-in</text><text class="s" x="398" y="190" style="fill:#fbf6ec">GitLab or code</text>
+<text class="s" x="398" y="246" style="fill:#fbf6ec">phone: secret link</text>
 <text class="s" x="398" y="302" style="fill:#fbf6ec">block in seconds</text>
 <g text-anchor="middle">
 <!-- computer -->
@@ -28,5 +28,5 @@
 <text class="o" x="256" y="186">WSS</text>
 <text class="o" x="686" y="186">SSH</text>
 <path d="M56 408H904" stroke="#345488" stroke-width="3"/>
-<text class="s" x="480" y="456" style="fill:#fbf6ec">Both sides dial out to your server. No open port on your computer.</text>
+<text class="s" x="480" y="456" style="fill:#fbf6ec">Both sides dial out to your server. No router port to open.</text>
 </g></svg>

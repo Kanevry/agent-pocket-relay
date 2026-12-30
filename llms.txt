@@ -1,0 +1,10 @@
+# agent-pocket-relay
+
+> Unofficial, self-hosted gateway to reach coding agents on your own computer from your phone. One Linux server, an outgoing SSH tunnel, a secret address per computer. Reference tool: Orca. Not affiliated with Orca or its makers. Status: early.
+
+- [README](README.md): what it is, quick start, comparison, limits
+- [AGENTS](AGENTS.md): step-by-step setup with checks, and what an agent must never do without asking
+- [Best practices](docs/best-practices.md): rules, reasons and how to check them
+- [Settings](server/config.example.env): commented example configuration
+- [Installer](server/install.sh): plan, install, check, uninstall
+- [Linux client](client/linux/pocket-relay) and [macOS client](client/macos/pocket-relay): connect the computer, pair a phone, status, off, remove

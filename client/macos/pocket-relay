@@ -1,0 +1,225 @@
+#!/bin/bash
+# Pocket Relay: reach a coding tool on this Mac from your phone, through your own gateway.
+# Uses only what macOS brings along (ssh, curl, plutil, launchd, osascript).
+#
+#   pocket-relay setup DOMAIN   remember the gateway and its SSH host CA
+#   pocket-relay on             enrol if necessary, open the tunnel, connect a phone
+#   pocket-relay phone          connect another phone
+#   pocket-relay status         what works, what does not
+#   pocket-relay off            close the tunnel
+#   pocket-relay new-address    new secret address, every phone has to be connected again
+#   pocket-relay port N         port of your tool (profile websocket only)
+#   pocket-relay remove         close it, give up the enrolment, delete the key
+#   pocket-relay app            the same with windows, used by Pocket Relay.app
+# shellcheck disable=SC1111  # typographic quotes in texts for people are intended
+set -euo pipefail
+DIR="$HOME/Library/Application Support/pocket-relay" LABEL=local.pocket-relay
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist" USER_DOMAIN="gui/$(id -u)"
+HERE="$(cd "$(dirname "$0")" && pwd)" WINDOWS='' ORCA=''
+
+say() { printf '%s\n' "$*"; }
+# Windows instead of the terminal. Secrets go through stdin, never as an argument.
+window() { osascript -l JavaScript "$HERE/dialog.js" "$@"; }
+tell() { if [ -n "$WINDOWS" ]; then window ask "$1" "$2" OK </dev/null >/dev/null; else say "$1. $2"; fi; }
+die() { if [ -n "$WINDOWS" ]; then window ask "That did not work" "$*" OK </dev/null >/dev/null; else say "pocket-relay: $*" >&2; fi; exit 1; }
+saved() { if [ -f "$DIR/$1" ]; then cat "$DIR/$1"; fi; }
+save() { (umask 077; mkdir -p "$DIR"; printf '%s\n' "$2" > "$DIR/$1"); }
+field() { plutil -extract "$2" raw -o - - <<<"$1" 2>/dev/null || true; }
+post() { curl -sS -m 25 --proto '=https' -H 'Content-Type: application/json' --data-binary @- "https://$(saved gateway)$1"; }
+
+# ---- The tool on this Mac
+
+is_orca() { [ "$(saved profile)" != websocket ]; }
+find_orca() {
+  local o
+  for o in "${ORCA_CLI_COMMAND:-}" "/Applications/Orca.app/Contents/Resources/bin/orca" "$HOME/Applications/Orca.app/Contents/Resources/bin/orca" \
+           "$(command -v orca || true)" "$(command -v orca-ide || true)"; do
+    if [ -n "$o" ] && [ -x "$o" ]; then ORCA=$o; return; fi
+  done
+  die "Orca is not installed. If it is in an unusual place, set ORCA_CLI_COMMAND."
+}
+orca_runs() { local s; s=$("$ORCA" status 2>/dev/null) || return 1; [[ $'\n'"$s" == *$'\n'"runtimeReachable: true"* ]]; }
+# Orca moves to another port if 6768 is taken, so the real one is looked up.
+orca_port() {
+  local pid; pid=$("$ORCA" status 2>/dev/null | awk '/^pid:/ {p = $2} END {print p}')
+  if [ -z "$pid" ]; then return; fi
+  { lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN 2>/dev/null || true; } |
+    awk 'NR > 1 {sub(/.*:/, "", $9); if ($9 >= 6768 && $9 < 6800 && (!p || $9 < p)) p = $9} END {if (p) print p}'
+}
+tool_port() { if is_orca; then local p; p=$(orca_port); say "${p:-6768}"; else saved local-port; fi; }
+need_tool() {
+  if is_orca; then find_orca; orca_runs || die "Orca is not running. Open it first, then try again."
+  elif [ -z "$(saved local-port)" ]; then
+    [ -n "$WINDOWS" ] || die "Which port does your tool use? pocket-relay port N"
+    local p; p=$(window text "Port of your tool" "On which port does your tool accept WebSocket connections on this Mac? It must have a login of its own." Continue Cancel </dev/null)
+    [ "${p%%$'\n'*}" = Continue ] || exit 0; set_port "${p#*$'\n'}"
+  fi
+}
+set_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -lt 65536 ] || die "This is not a port number."; save local-port "$1"; }
+
+# ---- Tunnel
+
+tunnel_pid() { { launchctl print "$USER_DOMAIN/$LABEL" 2>/dev/null || true; } | awk '/^\tpid = / {p = $3} END {print p}'; }
+# ssh ends by itself if the gateway refuses it. A connection that is some seconds old was therefore accepted.
+tunnel_up() {
+  local pid age open; pid=$(tunnel_pid); [ -n "$pid" ] || return 1
+  age=$(ps -o etime= -p "$pid" 2>/dev/null | awk -F'[-:]' '{s = 0; for (i = 1; i <= NF; i++) s = s * (i == 2 && NF == 4 ? 24 : 60) + $i; print s}') || true
+  open=$(lsof -nP -a -p "$pid" -iTCP:443 -sTCP:ESTABLISHED 2>/dev/null) || true
+  [ -n "$open" ] && [ "${age:-0}" -ge 5 ]
+}
+installed() { [ -f "$PLIST" ]; }
+xml() { local x=${1//&/&amp;}; x=${x//</&lt;}; printf '<string>%s</string>' "$x"; }
+start() {
+  local gateway a i args; gateway=$(saved gateway)
+  args=(/usr/bin/ssh -F none -N -T -p 443 -i "$DIR/id_ed25519" -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ForwardX11=no
+    -o PermitLocalCommand=no -o UpdateHostKeys=no -o BatchMode=yes -o StrictHostKeyChecking=yes -o "HostKeyAlias=$gateway"
+    -o "UserKnownHostsFile=\"$DIR/known_hosts\"" -o GlobalKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=30
+    -o ServerAliveCountMax=3 -o ConnectTimeout=10 -R "127.0.0.1:$(saved port):127.0.0.1:$(tool_port)" "relay-tunnel@$gateway")
+  mkdir -p "$(dirname "$PLIST")"
+  { printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
+    printf '<key>Label</key>%s<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>20</integer>' "$(xml "$LABEL")"
+    printf '<key>StandardErrorPath</key>%s<key>ProgramArguments</key><array>' "$(xml "$DIR/tunnel.log")"
+    for a in "${args[@]}"; do xml "$a"; done; printf '</array></dict></plist>\n'; } > "$PLIST"
+  plutil -lint -s "$PLIST"
+  stop; : > "$DIR/tunnel.log"; sleep 1; launchctl bootstrap "$USER_DOMAIN" "$PLIST"
+  for ((i = 0; i < ${START_S:-15}; i++)); do
+    sleep 1
+    if tunnel_up; then return 0; fi
+    if [ -s "$DIR/tunnel.log" ]; then break; fi
+  done
+  return 1
+}
+stop() { launchctl bootout "$USER_DOMAIN/$LABEL" 2>/dev/null || true; }
+off() { stop; rm -f "$PLIST"; }
+why() { local line; line=$(tail -n 1 "$DIR/tunnel.log" 2>/dev/null) || true; say "${line:-no answer from the gateway}"; }
+
+# ---- Enrolment
+
+setup() {
+  local domain=$1 config ca line print
+  [[ "$domain" =~ ^([a-z0-9-]+\.)+[a-z][a-z0-9-]*$ ]] || die "Please give the full name of your gateway, for example relay.example.org"
+  [ -z "$(saved gateway)" ] || [ "$(saved gateway)" = "$domain" ] || die "Another gateway is set up here. Remove it first: pocket-relay remove"
+  config=$(curl -fsS -m 25 --proto '=https' "https://$domain/a/client-config") || die "$domain does not answer like a gateway."
+  line=$(awk -F= '$1 == "GATEWAY" {v = $2} END {print v}' <<<"$config"); ca=$(sed -n 's/^HOST_CA=//p' <<<"$config")
+  [ "$line" = "$domain" ] && [[ "$ca" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]{68}$ ]] || die "$domain is not a gateway, or it is not set up yet."
+  print=$(ssh-keygen -lf - <<<"$ca" | awk '{print $2}')
+  if [ -n "$WINDOWS" ]; then
+    [ "$(window ask "Is this your gateway?" "$domain identifies itself with this host CA. Compare it with the output of “sudo relay-admin client-config” on the server, or ask its operator: $print" "Yes" "Cancel" </dev/null)" = Yes ] || exit 0
+  else say "Gateway: $domain"; say "Host CA: $print"; say "Compare it with the output of: sudo relay-admin client-config"; fi
+  save known_hosts "@cert-authority $domain $ca"
+  save profile "$(awk -F= '$1 == "PROFILE" {v = $2} END {print v ? v : "orca"}' <<<"$config")"
+  save gateway "$domain"
+}
+enrol() { # true: new address, false: keep it, phones stay connected
+  local request id secret link code answer='' name hint='' title="Enter the code" i
+  [ -f "$DIR/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C pocket-relay -f "$DIR/id_ed25519"
+  name=$(scutil --get ComputerName 2>/dev/null | LC_ALL=C tr -d '"\\\000-\037' | cut -c1-40) || true
+  request=$(printf '{"key":"%s","name":"%s"}' "$(cut -d' ' -f1,2 "$DIR/id_ed25519.pub")" "${name:-Mac}" | post /a/new) || die "The gateway does not answer. Are you online?"
+  id=$(field "$request" request) secret=$(field "$request" secret) link=$(field "$request" link)
+  [ -n "$id" ] || die "The gateway refused: $(field "$request" error)"
+  if [[ "$link" == "https://$(saved gateway)/a/k/"* ]]; then
+    hint="Sign in in the browser. A code with eight digits appears there."; open "$link" || say "Please open: $link"
+  else hint="Create a code on the server with: sudo relay-admin invite"; fi
+  for i in 1 2 3 4 5; do
+    if [ -n "$WINDOWS" ]; then
+      code=$(window code "$title" "$hint" Continue Cancel </dev/null); [ "${code%%$'\n'*}" = Continue ] || exit 0; code=${code#*$'\n'}
+    else say "$hint"; read -r -p "Code: " code || die "No code."; fi
+    code=${code//[^A-Za-z0-9]/}
+    answer=$(printf '{"request":"%s","secret":"%s","code":"%s","new_address":%s}' "$id" "$secret" "$code" "$1" | post /a/finish) || die "The gateway does not answer."
+    if [ -n "$(field "$answer" port)" ]; then break; fi
+    hint="Not accepted: $(field "$answer" error). Please try again ($i of 5)."; answer=''
+  done
+  [ -n "$answer" ] || die "Too many attempts. Please start again."
+  save port "$(field "$answer" port)"
+  code=$(field "$answer" address); if [[ "$code" == wss://* ]]; then save address "$code"; fi
+}
+connect() { # opens the tunnel with what is there, renews the enrolment if the gateway no longer accepts it
+  if [ -n "$(saved port)" ] && [ -n "$(saved address)" ]; then
+    if start; then return; fi
+    stop; enrol false
+  else enrol true; fi
+  start || die "The tunnel does not come up: $(why)"
+}
+
+# ---- Phone
+
+pairing_link() {
+  local out; out=$("$ORCA" pair --mobile --rotate --address "$1" --json 2>/dev/null) || true
+  if [[ "$out" =~ orca://pair\?code=[A-Za-z0-9_-]+ ]]; then say "${BASH_REMATCH[0]}"; fi
+}
+# Connections from phones that arrive here through the tunnel right now
+phones() { local pid; pid=$(tunnel_pid); if [ -z "$pid" ]; then echo 0; return; fi; { lsof -nP -a -p "$pid" -iTCP@127.0.0.1 -sTCP:ESTABLISHED 2>/dev/null || true; } | awk 'END {print NR}'; }
+phone() {
+  local address before w i=0 seen=0 link limit=${QR_S:-120}
+  address=$(saved address); [ -n "$address" ] || die "This Mac is not connected yet."
+  if ! is_orca; then
+    printf '%s' "$address" | window qr "Address for your phone" "This is the secret address of this Mac. It does not replace the login of your tool." Done >/dev/null; return
+  fi
+  trap 'pairing_link 127.0.0.1 >/dev/null' EXIT   # whatever happens, the code on screen becomes worthless
+  before=$(phones); link=$(pairing_link "$address"); [ -n "$link" ] || die "Orca did not return a pairing code."
+  printf '%s' "$link" | window qr "Connect your phone" "Open Orca on your phone, tap “Pair a new computer” and scan the code. Do not take photos of it and do not show it to anybody: whoever has it can open terminals on this Mac. This window closes by itself, after two minutes at the latest." Done >/dev/null &
+  w=$!
+  while kill -0 "$w" 2>/dev/null && [ "$i" -lt "$limit" ]; do
+    sleep 2; i=$((i + 2)); if [ "$(phones)" -gt "$before" ]; then seen=$((seen + 1)); else seen=0; fi
+    if [ "$seen" -ge 3 ]; then break; fi
+  done
+  pkill -P "$w" 2>/dev/null || true; kill "$w" 2>/dev/null || true; { wait "$w"; } 2>/dev/null || true
+  pairing_link 127.0.0.1 >/dev/null; trap - EXIT
+  if [ "$seen" -ge 3 ]; then tell "Your phone is connected" "If it knew this Mac already, no new entry appears. The code is no longer valid."
+  elif [ "$i" -ge "$limit" ]; then tell "The code has expired" "Start again when you want to connect your phone."; fi
+}
+
+# ---- Commands
+
+app() { # one click, one thing, then it closes. It never opens by itself.
+  local choice
+  WINDOWS=1
+  if [ -z "$(saved gateway)" ]; then
+    choice=$(window text "Your gateway" "What is the name of your gateway? For example relay.example.org" Continue Cancel </dev/null)
+    [ "${choice%%$'\n'*}" = Continue ] || return 0; setup "${choice#*$'\n'}"
+  fi
+  if installed; then   # “Disconnect” is offered in every state, a lost phone cannot wait
+    if tunnel_up; then choice=$(window ask "This Mac is connected" "Your phone reaches it through $(saved gateway)." "Connect a phone" Disconnect Close </dev/null)
+    else choice=$(window ask "No connection to the gateway" "This Mac is set up, but not connected right now. “Connect” starts afresh and signs you in again if necessary." Connect Disconnect Close </dev/null); fi
+  else choice=$(window ask "Reach this Mac from your phone" "Connect it to your gateway $(saved gateway)." Connect Close </dev/null); fi
+  case "$choice" in
+    Disconnect) off ;;
+    "Connect a phone") need_tool; phone ;;
+    Connect) need_tool; choice=$(saved address); connect
+      if [ "$choice" = "$(saved address)" ]; then tell "This Mac is connected" "Your phone reaches it as before."; else phone; fi ;;
+  esac
+}
+status() {
+  local up; say "Gateway:  $(saved gateway)"
+  up=$(curl -sS -m 8 "https://$(saved gateway)/a/health" 2>/dev/null) || true
+  if [ "$up" = ok ]; then say "          reachable"; else say "          not reachable"; fi
+  if is_orca; then find_orca; if orca_runs; then say "Orca:     running on port $(orca_port)"; else say "Orca:     not running"; fi
+  else say "Tool:     port $(saved local-port)"; fi
+  if tunnel_up; then say "Tunnel:   connected"; elif installed; then say "Tunnel:   trying, last message: $(why)"; else say "Tunnel:   off"; fi
+}
+remove() {
+  local key; off
+  if [ -n "$(saved address)" ] && [ -f "$DIR/id_ed25519.pub" ]; then
+    key=$(cut -d' ' -f1,2 "$DIR/id_ed25519.pub")
+    printf '{"address":"%s","key":"%s"}' "$(saved address)" "$key" | post /a/leave >/dev/null || say "The gateway does not answer. Its entry for this Mac runs out by itself."
+  fi
+  rm -f "$DIR"/{gateway,known_hosts,profile,local-port,port,address,id_ed25519,id_ed25519.pub,tunnel.log}
+  say "Removed. Please also remove the phone in your tool (Orca: Settings, Mobile)."
+}
+
+command=${1:-help}
+case "$command" in
+  setup) setup "${2:-}"; say "Next: pocket-relay on"; exit ;;
+  app) app; exit ;;
+  on|phone|status|off|new-address|port|remove) [ -n "$(saved gateway)" ] || die "No gateway yet. First: pocket-relay setup DOMAIN" ;;
+  *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac
+case "$command" in
+  on) need_tool; old=$(saved address); connect; say "Connected."; if [ "$old" != "$(saved address)" ]; then phone; fi ;;
+  phone) need_tool; tunnel_up || die "The tunnel is not up. First: pocket-relay on"; phone ;;
+  status) status ;;
+  off) off; say "Disconnected. Phones cannot reach this Mac any more." ;;
+  new-address) need_tool; enrol true; start || die "The tunnel does not come up: $(why)"; say "New address. Every phone has to be connected again."; phone ;;
+  port) set_port "${2:-}"; say "Port $2. It is used from the next: pocket-relay on" ;;
+  remove) remove ;;
+esac
