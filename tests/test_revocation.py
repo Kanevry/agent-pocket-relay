@@ -1,6 +1,7 @@
 """Whoever lost access does not come back by a detour. Most checks failed before the matching fix."""
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -80,6 +81,11 @@ def test_stolen_laptop():
     http_call("/a/leave", {"address": mine["address"], "key": key(5)})
     ok("signing off and on with the same key: a new address", enrol(5)[1]["address"] not in (None, mine["address"]))
     http_call("/a/leave", {"address": mine["address"], "key": key(5)})
+
+    g.admin("unblock", str(before["port"]))
+    shutil.copy(GATEWAY + "/relay-admin", g.etc + "/relay-block")
+    result = g.admin(str(before["port"]), script=g.etc + "/relay-block")
+    ok("theft: the same under its short name, relay-block", result.returncode == 0 and str(after["port"]) in result.stdout)
 
     result = g.admin("block", "25555")
     ok("a port nobody has: error, and no claim that anybody was blocked", result.returncode != 0 and "NOBODY" in result.stderr and not result.stdout and "25555" not in os.listdir(g.etc + "/blocked"))
@@ -208,4 +214,4 @@ try:
         fake.update(member=200, cut=(), refuse=(), user={}, state="active", nonce=None)
 finally:
     stop(*(g.process for g in gateways))
-ok.finish(42)
+ok.finish(43)

@@ -112,12 +112,12 @@ class Gateway:
     def ports(self):
         return set(self.list("routes")["routes"].values())
 
-    def admin(self, *args, ss=""):
+    def admin(self, *args, ss="", script=f"{GATEWAY}/relay-admin"):
         """relay-admin with a harmless `ss` that knows no tunnels, or prints what the test wants."""
         with open(self.etc + "/ss", "w") as f:
             f.write(f"#!/bin/sh\n{ss}\n")
         os.chmod(self.etc + "/ss", 0o755)
-        return subprocess.run([sys.executable, "-I", f"{GATEWAY}/relay-admin", *args], capture_output=True, text=True,
+        return subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True,
                               env={"DATA_DIR": self.data, "ETC_DIR": self.etc, "PATH": self.etc + ":" + os.environ["PATH"]})
 
     def lookup(self, key):
