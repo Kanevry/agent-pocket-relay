@@ -33,8 +33,11 @@ TUNNELS_PER_IP=30
 REQUIRE_2FA=yes
 C
 ok "GitLab configuration renders" $?
-has gitlab/etc/relay/enroll.env GITLAB_URL=https://gitlab.example.org && has gitlab/etc/relay/enroll.env GITLAB_GROUP=example/relay && has gitlab/etc/relay/enroll.env VALID_S=3600 && has gitlab/etc/relay/enroll.env REQUIRE_2FA=yes && has gitlab/etc/relay/enroll.env DENY_EXTERNAL=no; ok "settings reach the enrolment service" $?
+has gitlab/etc/relay/enroll.env GITLAB_URL=https://gitlab.example.org && has gitlab/etc/relay/enroll.env GITLAB_GROUP=example/relay && has gitlab/etc/relay/enroll.env VALID_S=3600 && has gitlab/etc/relay/enroll.env REQUIRE_2FA=yes && has gitlab/etc/relay/enroll.env DENY_EXTERNAL=yes; ok "settings reach the enrolment service" $?
 grep -q '^LoadCredential=gitlab-token:' "$T/gitlab/etc/systemd/system/relay-enroll.service"; ok "the token is passed as a systemd credential" $?
+G='DOMAIN=relay.example.org\nAUTH_MODE=gitlab\nGITLAB_URL=https://gitlab.example.org\nGITLAB_CLIENT_ID=x\nGITLAB_GROUP=a\n'
+printf %b "$G" | render safe; has safe/etc/relay/enroll.env REQUIRE_2FA=yes && has safe/etc/relay/enroll.env DENY_EXTERNAL=yes && ! has safe.out WARNING; ok "GitLab: second factor and no external accounts are the default" $?
+printf %b "${G}REQUIRE_2FA=no\nDENY_EXTERNAL=no\n" | render open; has open/etc/relay/enroll.env REQUIRE_2FA=no && has open.out "WARNING: REQUIRE_2FA=no" && has open.out "WARNING: DENY_EXTERNAL=no"; ok "GitLab: switching them off works, with a loud warning" $?
 has gitlab/etc/relay/broker.env PROFILE=websocket; ok "profile reaches the broker" $?
 has gitlab/etc/nginx/modules-enabled/90-relay-stream.conf 'relay_ip 100;'; ok "limits reach nginx" $?
 printf 'DOMAIN=relay.example.org\r\n' | render crlf; ok "Windows line ends" $?
@@ -68,5 +71,5 @@ if [ "$(id -u)" != 0 ]; then
     out=$(/bin/bash "$I" --config "$T/code.env" $mode 2>&1); [ $? = 1 ] && [[ "$out" == *root* ]]; ok "without root, '${mode:-no option}' stops" $?
   done
 fi
-expected=32; if [ "$(id -u)" = 0 ]; then expected=28; fi   # a fixed number, so that a check that no longer runs is noticed
+expected=34; if [ "$(id -u)" = 0 ]; then expected=30; fi   # a fixed number, so that a check that no longer runs is noticed
 echo "$((n - failed)) of $n passed"; [ "$n" = "$expected" ] || { echo "FAIL  $expected checks expected"; exit 1; }; exit "$((failed > 0))"

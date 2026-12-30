@@ -46,7 +46,7 @@ The filter works on the gateway. On your own network, without a gateway in betwe
 ## Known limits
 
 - **One server.** If it is down, nobody gets in from outside. Work at the desk goes on.
-- **No second factor of its own.** Mode `gitlab` can demand it from GitLab (`REQUIRE_2FA`, `DENY_EXTERNAL`), but only looks at each sign-in, not afterwards. Without these settings neither is checked.
+- **No second factor of its own.** Mode `gitlab` asks GitLab for it (`REQUIRE_2FA`, `DENY_EXTERNAL`, both on by default), but only at each sign-in, not afterwards. Mode `code` checks neither.
 - **Mode `code` never asks again.** There is no identity provider to notice that somebody left. Access ends through expiry (`VALID_HOURS`) or a block.
 - **A block needs the database to recognise the person.** If `relay.db` is lost, port numbers start again at 20101: old markers in `/etc/relay/blocked` then hit whoever gets that port next, and the blocked key can enrol again. Start with both empty, or [restore both](operations.md#back-up). Also after a change of `AUTH_MODE` or `GITLAB_URL`, the person could enrol again with a new key. In both cases, remove them from the group as well.
 - **Enrolment can be crowded out.** There are 200 places for enrolments in progress, 10 minutes each. One address can take about a third of them, several addresses together all. Computers that are already enrolled are not affected.

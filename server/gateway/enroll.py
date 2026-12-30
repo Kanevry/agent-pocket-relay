@@ -41,8 +41,8 @@ CHECK_S = int(os.environ.get("CHECK_S", 60))
 GRACE_S = int(os.environ.get("GRACE_S", 1800))
 VALID_S = int(os.environ.get("VALID_S", 30 * 86400))
 RETENTION_S = int(os.environ.get("RETENTION_S", 30 * 86400))
-REQUIRE_2FA = os.environ.get("REQUIRE_2FA", "no") == "yes"
-DENY_EXTERNAL = os.environ.get("DENY_EXTERNAL", "no") == "yes"
+REQUIRE_2FA = os.environ.get("REQUIRE_2FA", "yes") != "no"  # only an explicit "no" switches it off
+DENY_EXTERNAL = os.environ.get("DENY_EXTERNAL", "yes") != "no"
 PER_PERSON = int(os.environ.get("MACHINES_PER_PERSON", 5))
 WRITE_S = int(os.environ.get("WRITE_S", 15))
 LIST_VALID_S = int(os.environ.get("LIST_VALID_S", 180))

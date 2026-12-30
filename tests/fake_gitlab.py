@@ -102,7 +102,7 @@ class Gateway:
         self.process = service("enroll.py", **{**dict(
             ORIGIN=ORIGIN, AUTH_MODE=self.mode, DATA_DIR=self.data, BLOCKED_DIR=self.etc + "/blocked", ENROLL_PORT=port,
             HOST_CA_FILE=self.etc + "/host_ca.pub", GITLAB_URL=GITLAB, GITLAB_CLIENT_ID=CLIENT, GITLAB_GROUP=GROUP,
-            GITLAB_TOKEN_FILE=self.etc + "/token", CHECK_S=1, WRITE_S=1, GRACE_S=4), **settings})
+            GITLAB_TOKEN_FILE=self.etc + "/token", CHECK_S=1, WRITE_S=1, GRACE_S=4, REQUIRE_2FA="no", DENY_EXTERNAL="no"), **settings})
         assert wait_for(lambda: listens(port)), "service does not start"
 
     def list(self, name):

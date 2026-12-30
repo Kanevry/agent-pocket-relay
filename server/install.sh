@@ -51,7 +51,7 @@ done
 DOMAIN='' PROFILE=orca AUTH_MODE=code GITLAB_URL='' GITLAB_CLIENT_ID='' GITLAB_GROUP='' GITLAB_TOKEN_FILE=''
 VALID_HOURS=720 CHECK_SECONDS=60 GRACE_MINUTES=30 RETENTION_DAYS=30
 MACHINES_PER_PERSON=5 PHONES_PER_MACHINE=10 PHONES_PER_IP=50 TUNNELS_PER_IP=50
-REQUIRE_2FA=no DENY_EXTERNAL=no HELLO_EXTRA_FIELDS='' ACME_EMAIL='' TLS_CERT='' TLS_KEY=''
+REQUIRE_2FA='' DENY_EXTERNAL='' HELLO_EXTRA_FIELDS='' ACME_EMAIL='' TLS_CERT='' TLS_KEY=''
 
 number() { # NAME VALUE MIN MAX
   if ! [[ "$2" =~ ^(0|[1-9][0-9]{0,5})$ ]] || [ "$2" -lt "$3" ] || [ "$2" -gt "$4" ]; then
@@ -90,8 +90,9 @@ load_config() {
       [[ "$GITLAB_GROUP" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] || die "GITLAB_GROUP must be the full path of a group" ;;
     *) die "AUTH_MODE must be code or gitlab" ;;
   esac
-  for key in REQUIRE_2FA DENY_EXTERNAL; do
-    case "${!key}" in no) ;; yes) [ "$AUTH_MODE" = gitlab ] || die "$key only works with AUTH_MODE=gitlab" ;; *) die "$key must be yes or no" ;; esac
+  for key in REQUIRE_2FA DENY_EXTERNAL; do   # not set: on, wherever there is a GitLab to ask
+    if [ -z "${!key}" ]; then if [ "$AUTH_MODE" = gitlab ]; then printf -v "$key" yes; else printf -v "$key" no; fi; fi
+    case "${!key}" in no) if [ "$AUTH_MODE" = gitlab ]; then say "WARNING: $key=no, the gateway does not check this" >&2; fi ;; yes) [ "$AUTH_MODE" = gitlab ] || die "$key only works with AUTH_MODE=gitlab" ;; *) die "$key must be yes or no" ;; esac
   done
   number VALID_HOURS "$VALID_HOURS" 1 8760
   number CHECK_SECONDS "$CHECK_SECONDS" 10 3600

@@ -14,6 +14,6 @@ First version. **Early.** An earlier build of this design was tried on two small
 - After a change of `AUTH_MODE` or `GITLAB_URL`, only an exact match counts as the same GitLab, and people can enrol again with the same computer
 - Clients say so if Orca does not confirm that the pairing code was replaced
 - Backup instructions corrected: `relay.db` alone is not a backup
-- Optional for GitLab: `REQUIRE_2FA` and `DENY_EXTERNAL`
+- With GitLab, accounts without a second factor and external accounts are refused by default (`REQUIRE_2FA`, `DENY_EXTERNAL`). The GitLab application needs the scope `read_user` for that
 - Linux client: says at every start that it has no message filter of its own
 - Clients for macOS (command line and app, not signed) and Linux (systemd user service)

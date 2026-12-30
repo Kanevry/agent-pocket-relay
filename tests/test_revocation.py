@@ -192,6 +192,12 @@ def test_account_rules():
     gateway()
     person(7)
     ok("rules off: no access to the profile is requested", enrol(1)[0] == 200 and browser.scope == "openid")
+    for what, settings in (("nothing set", dict(REQUIRE_2FA=None, DENY_EXTERNAL=None)), ("empty or misspelt", dict(REQUIRE_2FA="", DENY_EXTERNAL="No"))):
+        gateway(**settings)
+        for problem, user in (("no second factor", {"two_factor_enabled": False, "external": False}), ("external", {"two_factor_enabled": True, "external": True})):
+            fake["user"] = user
+            status, code = browser(new(2))
+            ok(f"rules, {what}: {problem}: refused", status == 403 and not code)
     gateway(REQUIRE_2FA="yes", DENY_EXTERNAL="yes")
     revoked.clear()
     good = {"two_factor_enabled": True, "external": False}
@@ -218,4 +224,4 @@ try:
         fake.update(member=200, cut=(), refuse=(), user={}, state="active", nonce=None)
 finally:
     stop(*(g.process for g in gateways))
-ok.finish(48)
+ok.finish(52)

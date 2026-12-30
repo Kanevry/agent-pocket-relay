@@ -67,7 +67,7 @@ def listens(port):
 
 
 def service(script, **env):
-    env = {k: str(v) for k, v in env.items()} | {"PATH": os.environ["PATH"]}
+    env = {k: str(v) for k, v in env.items() if v is not None} | {"PATH": os.environ["PATH"]}
     return subprocess.Popen([sys.executable, "-I", f"{GATEWAY}/{script}"], env=env, stdout=subprocess.PIPE, text=True)
 
 
