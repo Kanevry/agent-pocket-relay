@@ -204,7 +204,9 @@ try:
     big = sealed(2, 300_000)
     p.send(2, big)
     ok("data arrives unchanged in both directions", p.receive() == (2, big))
-    ok("Orca does not learn the secret path", orca.requests[-1][0] == "GET / HTTP/1.1")
+    # All requests, not just the last one: this test's own look at the port also counts as a connection, without a request.
+    seen, secret = [r for r in orca.requests if r != ["- 000 closed"]], urllib.parse.urlsplit(address).path[3:]
+    ok("Orca does not learn the secret path", [r[0] for r in seen] == ["GET / HTTP/1.1"] and len(secret) == 43 and secret not in str(orca.requests))
     ok("wrong path: 404", phone("wss://x/r/" + "x" * 43).status == "404" and phone("wss://x/").status == "404")
     ok("secret path without WebSocket: 404", b" 404 " in run("curl", "-sS", "-i", "--cacert", tmp + "/cert.pem", "--connect-to", f"::127.0.0.1:{ports[443]}", "https://" + address[6:]).stdout.encode())
     ok("no secret path in nginx logs", address.split("/r/")[1] not in read(tmp + "/nginx.log"))

@@ -22,9 +22,9 @@
 
 The gateway sees **metadata**: people, computer names, IP addresses, times, amounts of data. With `PROFILE=orca` it does not see content, because app and desktop encrypt between them with a key that travels in the QR code, not through the gateway. With `PROFILE=websocket` it sees everything the tool does not encrypt itself.
 
-A compromised gateway can cut connections, enrol further computers and reach the tool's port on every connected computer. The client asks ssh to forward exactly one local port, so the gateway should not reach anything else. We tried that with the Linux client: a gateway with the real host key reached that one port, and 15 other attempts (other ports and addresses, sockets, shell, agent, X11, tunnel device) were refused. The macOS client has not been tested this way yet.
+A compromised gateway can cut connections, enrol further computers and reach the tool's port on every connected computer. The client asks ssh to forward exactly one local port, so the gateway should not reach anything else. We tried that once by hand with the Linux client (it is not one of the automated tests): a gateway with the real host key reached that one port, and 15 other attempts (other ports and addresses, sockets, shell, agent, X11, tunnel device) were refused. The macOS client has not been tested this way yet.
 
-**On that one port nothing stands between a compromised gateway and your tool.** The checks of the `orca` profile run on the gateway, so whoever controls it can leave them out. The Linux client has no filter of its own. Use it only with a gateway you run and trust yourself.
+**With the Linux client, nothing on that one port stands between a compromised gateway and your tool.** The checks of the `orca` profile run on the gateway, so whoever controls it can leave them out, and the Linux client has no filter of its own. Use it only with a gateway you run and trust yourself. The macOS client checks the messages to Orca once more on the Mac, see [Profiles](#profiles). With `websocket`, neither client does.
 
 The private key of the host CA is on the gateway after installation. Whoever copies it can pretend to be your gateway for as long as computers trust that CA. [Move it away](operations.md#move-the-host-ca-off-the-server).
 
@@ -41,7 +41,9 @@ With `websocket`, the secret address is the only thing between the internet and 
 
 Why only the current protocol version with `orca`: it ties every message to one session, the older one does so less strictly. After the first message, the start of every further one is checked for the fixed bytes of the encrypted format before any of it is passed on. That proves the shape, not that the content is genuine; Orca checks that itself. If Orca changes the format, the gateway disconnects. It opens nothing.
 
-The filter works on the gateway. On your own network, without a gateway in between, Orca decides for itself. For the most careful start, pair the phone for the first time on a network you trust, then once more through the gateway.
+On a Mac, the client checks the same once more: its tunnel does not lead to Orca but to a small filter (`client/macos/filter.pl`), which starts ssh itself. The computer decides whether there is a filter, not the gateway: `websocket` has to be chosen at `setup`, and then a port of Orca is refused. One gap remains with `websocket`: while Orca is closed, the client only knows its usual ports, 6768 to 6799. If Orca last used another one and you enter exactly that, the tunnel leads to Orca without the filter until you next run `on` or `phone` with Orca open; `status` warns. Even a gateway that was taken over cannot use the older protocol there. The Linux client has no such filter yet. The filter proves the shape of messages, not who sends them, and it was tested with stand-ins, not against a deliberately malicious gateway.
+
+On your own network, without a gateway in between, Orca decides for itself. For the most careful start, pair the phone for the first time on a network you trust, then once more through the gateway.
 
 ## Known limits
 

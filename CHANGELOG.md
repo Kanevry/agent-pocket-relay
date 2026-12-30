@@ -12,6 +12,8 @@ First version. **Early.** An earlier build of this design was tried on two small
 - Linux client: reconnects after 20 seconds every time. Before, the pause grew to five minutes over the life of the service
 - A block takes the person with all their computers, also one enrolled after signing off (stolen laptop), checks that nothing is connected, and otherwise ends with an error
 - After a change of `AUTH_MODE` or `GITLAB_URL`, only an exact match counts as the same GitLab, and people can enrol again with the same computer
+- macOS client: the profile is chosen on the computer (`setup DOMAIN websocket`), the gateway cannot switch the filter off. With `websocket`, ports of Orca are refused
+- macOS client: with Orca, the tunnel leads to a filter on the computer that checks the same as the gateway. Port, address and request from the gateway are checked, `off` only says "disconnected" once everything has ended, and a changed port of Orca is noticed
 - Clients say so if Orca does not confirm that the pairing code was replaced
 - Backup instructions corrected: `relay.db` alone is not a backup
 - With GitLab, accounts without a second factor and external accounts are refused by default (`REQUIRE_2FA`, `DENY_EXTERNAL`). The GitLab application needs the scope `read_user` for that

@@ -38,6 +38,8 @@ The gateway checks Orca's first message strictly. If the app adds a field, phone
 1. Look for a newer version of this project.
 2. Otherwise look up the field in Orca's source. If it does not change how the connection is secured, add its name to `HELLO_EXTRA_FIELDS` and run `sudo ./install.sh --yes`.
 
+On a Mac the client checks the first message too, and `HELLO_EXTRA_FIELDS` does not change that: there, a new field or a new cipher needs a newer client. `pocket-relay status` says so if an app was refused for this reason.
+
 Do not switch to `PROFILE=websocket` for this. That turns off the whole check.
 
 ## Tunnel
@@ -51,7 +53,8 @@ Do not switch to `PROFILE=websocket` for this. That turns off the whole check.
 | `Host key verification failed` | The gateway has a host key your CA did not sign: rebuilt without the old CA, or somebody is in between. Compare with `sudo relay-admin client-config`. Never switch the check off. |
 | `remote port forwarding failed` | The old tunnel still holds the port, for up to 90 seconds. It solves itself. |
 | Timeout | Network or gateway. Try `https://<gateway>/a/health`. |
-| Connected, but the phone gets nothing | The tool is not running, or uses another port than the tunnel. Start it, then `pocket-relay on`. |
+| Connected, but the phone gets nothing | The tool is not running, or uses another port than the tunnel. Start it, then `pocket-relay on`. On a Mac, `status` says so if Orca moved to another port. |
+| `runs without the filter` (macOS) | A tunnel of an older client. `pocket-relay on` replaces it. |
 
 ## Everybody at once
 

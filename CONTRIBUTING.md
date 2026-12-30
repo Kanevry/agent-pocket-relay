@@ -8,6 +8,7 @@ Especially welcome: results from real installations (Ubuntu version, app version
 - **No new dependencies** on the gateway: Python standard library, OpenSSH, nginx.
 - **Claim only what was tested**, and say with what. Mark the rest as not tested.
 - Never log secret addresses, codes or tokens. Use `example.org` and `192.0.2.0/24` in examples.
+- `client/macos/filter.pl` and `server/gateway/broker.py` follow the same rules. Change both, or neither.
 - Shell scripts in `client/macos` have to run with the bash 3.2 of macOS. `cmd | grep -q` under `pipefail` is a [race](docs/lessons-learned.md).
 
 ## Tests
@@ -22,6 +23,8 @@ python3 tests/test_end_to_end.py    # needs nginx (with stream), sshd and lsof
 tests/test_install.sh
 tests/test_install_run.sh           # with stand-ins for systemctl, nginx and apt
 tests/test_macos_client.sh          # macOS only
+/usr/bin/perl tests/test_macos_filter.pl   # the filter of the macOS client, without network
+python3 tests/test_macos_filter.py  # the same verdict as the broker? Fixed and random cases
 shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh tests/*.sh
 ```
 
@@ -29,4 +32,4 @@ shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh
 
 ## Roadmap
 
-Not built, no dates: Windows client, further identity providers (GitHub, generic OpenID Connect), signed macOS app, a protocol check on the computer as well. Not planned: an HTTP proxy, a plug-in system.
+Not built, no dates: Windows client, further identity providers (GitHub, generic OpenID Connect), signed macOS app, a protocol check on the computer for Linux as well. Not planned: an HTTP proxy, a plug-in system.

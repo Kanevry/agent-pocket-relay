@@ -4,6 +4,7 @@
 [ "$(uname)" = Darwin ] || { echo "SKIPPED: macOS only"; exit 0; }
 C="${POCKET_RELAY_SOURCE:-$(cd "$(dirname "$0")/.." && pwd)}/client/macos"; T=$(mktemp -d); mkdir "$T/bin"; n=0; failed=0
 CA="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'A%.0s' {1..43})"
+REQUEST=request$(printf 'r%.0s' {1..15}) SECRET=secret$(printf 's%.0s' {1..37})
 ADDRESS="wss://relay.example.org/r/secret$(printf 'x%.0s' {1..37})"
 ok() { n=$((n + 1)); if [ "$2" = 0 ]; then echo " ok   $1"; else echo "FAIL  $1"; failed=$((failed + 1)); fi; }
 stub() { { echo '#!/bin/bash'; cat; } > "$T/bin/$1"; chmod 755 "$T/bin/$1"; }
@@ -18,15 +19,26 @@ case "$1" in status) [ -f "$W/orca-off" ] || echo "runtimeReachable: true"; echo
   pair) echo "pair $5" >> "$W/log"; [ "$5" = 127.0.0.1 ] && [ -e "$W/stubborn" ] || echo '{"url":"orca://pair?code=invented"}' ;; esac
 S
 stub launchctl <<'S'
-echo "launchctl $1" >> "$W/log"
-case "$1" in bootstrap) touch "$W/up" ;; bootout) rm -f "$W/up" ;; print) [ -f "$W/up" ] && printf '\tstate = running\n\tpid = 4711\n' ;; esac
+# Remembers the job as it was when it was loaded; the file may change afterwards. The state is what the filter would write.
+s="$HOME/Library/Application Support/pocket-relay/filter.state"; [ "$1" = print ] || echo "launchctl $1" >> "$W/log"
+case "$1" in
+  bootstrap) [ ! -f "$W/no-start" ] || exit 5; cp "$3" "$W/up"; p=$(plutil -extract ProgramArguments.2 raw -o - "$3"); if grep -q filter.pl "$3"; then echo "4711 $p 0 0" > "$s"; fi ;;
+  bootout) [ -f "$W/stuck" ] || rm -f "$W/up" ;;
+  print) [ -f "$W/up" ] || exit 113; printf '\tstate = running\n\tpid = 4711\n'; cat "$W/up" ;;
+esac
+S
+stub pgrep <<'S'
+[ "$*" = "-P 4711 -x ssh" ] && grep -q filter.pl "$W/up" 2>/dev/null && echo 4712
+S
+stub plutil <<'S'
+[ "$1" = -lint ] && [ -f "$W/no-lint" ] && exit 1; exec /usr/bin/plutil "$@"
 S
 stub lsof <<'S'
-[[ "$*" == *"-p 1 "* ]] && { echo header; echo "Orca 1 u 1 IPv4 0 0 TCP *:6771 (LISTEN)"; echo "Orca 1 u 2 IPv4 0 0 TCP 127.0.0.1:6770 (LISTEN)"; exit; }
-[[ "$*" == *TCP:443* ]] && { [ ! -f "$W/refused" ] && echo connection; exit; }
-[ -f "$W/phone" ] && echo connection
+[[ "$*" == *"-p 1 "* ]] && { echo header; [ -f "$W/orca-deaf" ] && exit; echo "Orca 1 u 1 IPv4 0 0 TCP *:6771 (LISTEN)"; echo "Orca 1 u 2 IPv4 0 0 TCP 127.0.0.1:$(cat "$W/orca-port" 2>/dev/null || echo 6770) (LISTEN)"; exit; }
+ssh=4712; grep -q filter.pl "$W/up" || ssh=4711   # only ssh has the line to the gateway, never the filter
+[[ "$*" == *"-p $ssh "*TCP:443* ]] && [ ! -f "$W/refused" ] && echo connection
 S
-stub ps <<< 'echo "   01:07"'
+stub ps <<< 'case "$*" in *pid=*) [ -f "$W/up" ] || [ -f "$W/ghost" ] && echo "$4" ;; *) echo "   01:07" ;; esac'
 stub open <<< 'echo "open $1" >> "$W/log"'
 stub scutil <<< 'echo "Eve\"s Mac"'
 stub sleep <<< 'if [ "$1" -gt 2 ]; then exec /bin/sleep "$1"; else exec /bin/sleep "0.$1"; fi'
@@ -36,9 +48,10 @@ for url; do :; done; echo "curl \$url" >> "\$W/log"
 case "\$url" in
   */a/client-config) printf 'GATEWAY=relay.example.org\nHOST_CA=$CA\nPROFILE=%s\n' "\$(cat "\$W/profile" 2>/dev/null || echo orca)" ;;
   */a/health) printf ok ;;
-  */a/new) cat > "\$W/new"; if [ -f "\$W/gitlab" ]; then l='"https://relay.example.org/a/k/abc"'; else l=null; fi; printf '{"request":"r1","secret":"s1","link":%s}' "\$l" ;;
+  */a/new) cat > "\$W/new"; if [ -f "\$W/gitlab" ]; then l='"https://relay.example.org/a/k/$REQUEST"'; else l=null; fi
+    printf '{"request":"%s","secret":"%s","link":%s}' "\$(cat "\$W/request" 2>/dev/null || echo $REQUEST)" "\$(cat "\$W/secret" 2>/dev/null || echo $SECRET)" "\$l" ;;
   */a/finish) cat > "\$W/finish"; if grep -q '"code":"GOOD"' "\$W/finish"; then
-      if grep -q '"new_address":true' "\$W/finish"; then a="\"\$(cat "\$W/address" 2>/dev/null || echo "$ADDRESS")\""; else a=null; fi; printf '{"port":20105,"address":%s}' "\$a"
+      if grep -q '"new_address":true' "\$W/finish"; then a="\"\$(cat "\$W/address" 2>/dev/null || echo "$ADDRESS")\""; else a=null; fi; printf '{"port":%s,"address":%s}' "\$(cat "\$W/port" 2>/dev/null || echo 20105)" "\$a"
     else printf '{"error":"wrong code"}'; fi ;;
   */a/leave) cat > "\$W/leave"; printf '{"removed":1}' ;;
 esac
@@ -62,12 +75,21 @@ printf 'WRONG\nGOOD\n' | QR_OPEN=0 client on > "$W/out"; ok "on: enrols after on
 [ "$(stat -f %Lp "$D/address")" = 600 ] && [ "$(stat -f %Lp "$D/id_ed25519")" = 600 ]; ok "secrets are private" $?
 plutil -extract name raw -o - "$W/new" >/dev/null; ok "computer name with a quote still gives valid JSON" $?
 P="$W/home/Library/LaunchAgents/local.pocket-relay.plist"; args=$(plutil -extract ProgramArguments json -o - "$P")
-[[ "$args" == *"127.0.0.1:20105:127.0.0.1:6770"* ]]; ok "the tunnel leads to the port Orca really uses" $?
+[[ "$args" == *"127.0.0.1:20105:127.0.0.1:{FILTER}"* && "$args" == '["\/usr\/bin\/perl",'*'filter.pl","6770",'*'"--","\/usr\/bin\/ssh"'* && "$args" != *127.0.0.1:677* ]]; ok "the tunnel leads to the filter, the filter to the port Orca really uses" $?
+cmp -s "$C/filter.pl" "$D/filter.pl" && /usr/bin/perl -c "$D/filter.pl" 2>/dev/null; ok "the filter is installed next to the settings and can be read by perl" $?
+# The whole list, word for word: an option that is missing, added or changed has to be noticed
+words() { local i=0 a; while a=$(plutil -extract "ProgramArguments.$i" raw -o - "$1" 2>/dev/null); do printf '%s\n' "$a"; i=$((i + 1)); done; }
+ssh_words() { printf '%s\n' /usr/bin/ssh -F none -N -T -p 443 -i "$D/id_ed25519" -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ForwardX11=no \
+  -o PermitLocalCommand=no -o UpdateHostKeys=no -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=relay.example.org -o "UserKnownHostsFile=\"$D/known_hosts\"" \
+  -o GlobalKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -R "127.0.0.1:20105:127.0.0.1:$1" relay-tunnel@relay.example.org; }
+[ "$(words "$P")" = "$(printf '%s\n' /usr/bin/perl "$D/filter.pl" 6770 "$D/filter.state" --; ssh_words '{FILTER}')" ]; ok "the job is exactly: filter, then ssh with these options" $?
 [[ "$args" == *StrictHostKeyChecking=yes* && "$args" == *HostKeyAlias=relay.example.org* && "$args" == *UpdateHostKeys=no* ]]; ok "the tunnel checks the gateway" $?
 ! grep -rq secret "$P" "$W/out"; ok "the secret address is not in the job or the output" $?
 [ "$(cat "$W/qr")" = "orca://pair?code=invented" ] && last "pair 127.0.0.1"; ok "pairing code shown, then replaced" $?
 client status | says "Tunnel:   connected"; ok "status: connected" $?
 echo "old message" > "$D/tunnel.log"; client status | says "Tunnel:   connected"; ok "an old error message does not mean: disconnected" $?
+printf 'bad \033]0;x\007\302\233 end\n' > "$D/tunnel.log"; touch "$W/refused"; client status > "$W/out"; rm "$W/refused"
+grep -q "last message: bad ]0;x end" "$W/out" && ! LC_ALL=C grep -q "[^ -~]" "$W/out"; ok "a message in the log cannot control the terminal" $?
 client off >/dev/null; [ ! -e "$P" ] && [ ! -e "$W/up" ]; ok "off: tunnel ended, not started at login" $?
 : > "$W/log"; client on </dev/null | says "Connected" && ! grep -q "a/new" "$W/log" && ! grep -q "window qr" "$W/log"; ok "on again: no new enrolment, no new code" $?
 touch "$W/refused"; { sleep 2; rm "$W/refused"; } & client on <<< GOOD >/dev/null; wait
@@ -83,31 +105,98 @@ world tampered; enrolled; echo "wss://evil.example.org/r/${ADDRESS##*/}" > "$D/a
 
 for case in expired:4:60:0 paired:30:60:1 closed:30:1:0; do
   IFS=: read -r name limit opened phone <<< "$case"; world "$name"; enrolled
-  if [ "$phone" = 1 ]; then { sleep 2; touch "$W/phone"; } & fi
+  if [ "$phone" = 1 ]; then { sleep 2; echo "4711 6770 1 0" > "$D/filter.state"; } & fi
   QR_S=$limit QR_OPEN=$opened client phone > "$W/out"; wait
   case "$name" in
     expired) grep -q "The code has expired" "$W/out" ;; paired) grep -q "Your phone is connected" "$W/out" ;; closed) [ ! -s "$W/out" ] ;;
   esac && last "pair 127.0.0.1"; ok "pairing window, $name: code is worthless afterwards" $?
 done
 
+world alien; enrolled; { sleep 2; echo "999 6770 1 0" > "$D/filter.state"; } & QR_S=40 client phone > "$W/out"; wait
+grep -q "The code has expired" "$W/out"; ok "a number from another process does not count as a phone" $?
+
+# ---- The filter: nothing leads past it
+P2=Library/LaunchAgents/local.pocket-relay.plist
+direct() { sed 's/filter\.pl/nothing/g' "$W/home/$P2" > "$W/direct"; }   # a job from before the filter, ssh leads straight to Orca
+for case in on phone new-address app; do
+  world "old-$case"; enrolled; direct; cp "$W/direct" "$W/up"; cp "$W/direct" "$W/home/$P2"; touch "$W/orca-off"; client "$case" </dev/null >/dev/null
+  [ ! -e "$W/up" ] && [ ! -e "$W/home/$P2" ]; ok "old tunnel without filter, Orca closed: \"$case\" ends it first" $?
+done
+world old-loaded; enrolled; direct; cp "$W/direct" "$W/up"; client status > "$W/out"; grep -q "without the filter" "$W/out" && ! grep -q "connected" "$W/out"; ok "old job loaded, new file: status says so" $?
+client phone >/dev/null; [ ! -e "$W/up" ] && ! grep -q "^pair" "$W/log"; ok "old job loaded, new file: ended, no pairing code" $?
+client on </dev/null >/dev/null; grep -q filter.pl "$W/up"; ok "afterwards \"on\" starts it with the filter" $?
+world old-login; enrolled; direct; cp "$W/direct" "$W/home/$P2"; client phone >/dev/null; [ ! -e "$W/up" ] && [ ! -e "$W/home/$P2" ]; ok "new job loaded, old file: would come back at login, removed" $?
+world old-stuck; enrolled; direct; cp "$W/direct" "$W/up"; touch "$W/stuck"; client on </dev/null > "$W/out"; [ $? != 0 ] && grep -q "could not be ended" "$W/out" && ! grep -q bootstrap "$W/log"; ok "old tunnel cannot be ended: says so, starts nothing" $?
+
+world lint; enrolled; cp "$W/home/$P2" "$W/before"; touch "$W/no-lint"; echo 6775 > "$W/orca-port"; client on </dev/null > "$W/out"
+[ $? != 0 ] && cmp -s "$W/before" "$W/home/$P2" && ! grep -q -e bootout -e curl "$W/log"; ok "broken job file: the old one stays, no new enrolment" $?
+world nostart; enrolled; touch "$W/no-start"; client on </dev/null > "$W/out"; [ $? != 0 ] && grep -q "did not start" "$W/out" && ! grep -q curl "$W/log"; ok "launchd refuses: error, no new enrolment" $?
+world full; enrolled; echo 20106 > "$W/port"; echo "${ADDRESS%x}y" > "$W/address"; mkdir "$D/.new.address"; client new-address <<< GOOD > "$W/out"; r=$?
+[ "$r" != 0 ] && [ "$(saved port)" = 20105 ] && [ "$(saved address)" = "$ADDRESS" ] && grep -q "Could not save" "$W/out"; ok "cannot save: error, port and address stay complete" $?
+
+for case in stuck ghost; do
+  world "off-$case"; enrolled; touch "$W/$case"; client off > "$W/out"; [ $? != 0 ] && grep -q "still running" "$W/out" && ! grep -q Disconnected "$W/out" && [ ! -e "$W/home/$P2" ]
+  ok "off, $case: does not claim to be disconnected, does not come back at login" $?
+done
+world off-closed; enrolled; touch "$W/orca-off"; client off | says Disconnected && [ ! -e "$W/up" ] && [ ! -e "$D/filter.state" ]; ok "off: works while Orca is closed" $?
+
+world moved; enrolled; echo 6769 > "$W/orca-port"; client status | says "leads to port 6770, but Orca uses another"; ok "Orca moved to another port: status says so" $?
+QR_OPEN=0 client phone >/dev/null; grep -q '<string>6769</string>' "$W/up" && last "pair 127.0.0.1"; ok "Orca moved: \"phone\" restarts the tunnel first" $?
+echo 6768 > "$W/orca-port"; echo Close > "$W/buttons"; client app </dev/null >/dev/null; grep -q '<string>6768</string>' "$W/up" && last "window ask | This Mac is connected | Your phone reaches it through relay.example.org."; ok "Orca moved: the app restarts the tunnel first" $?
+world deaf; enrolled; touch "$W/orca-deaf"; client on </dev/null | says "accepts no connections" && [ -e "$W/up" ]; ok "port of Orca unknown: no guess" $?
+world refused-app; enrolled; echo "4711 6770 0 1" > "$D/filter.state"; client status | says "version is not supported yet"; ok "an unsupported app was refused: status says so" $?
+
+for bad in port:20100 port:30000 port:6768 'port:"20105;x"' request:short secret:short 'request:rrrrrrrrrrrrrrrrrrrrr\"' ; do
+  world "strange${#bad}${bad:0:9}"; client setup relay.example.org >/dev/null; printf '%s\n' "${bad#*:}" > "$W/${bad%%:*}"
+  QR_OPEN=0 client on <<< GOOD > "$W/out"; [ $? != 0 ] && grep -q strange "$W/out" && [ ! -e "$D/port" ] && [ ! -e "$W/up" ]; ok "strange answer from the gateway is not used: $bad" $?
+done
+world port-on-disk; enrolled; echo "1:127.0.0.1:22 -R 2" > "$D/port"; client on </dev/null > "$W/out"; [ $? != 0 ] && grep -q "damaged" "$W/out" && ! grep -q bootstrap "$W/log"; ok "a port changed on disk does not reach ssh" $?
+
 world stubborn; enrolled; touch "$W/stubborn"; QR_OPEN=1 client phone > "$W/out" 2>&1; r=$?
 [ "$r" != 0 ] && grep -q "did not confirm" "$W/out"; ok "Orca does not replace the code: error instead of reassurance" $?
 
 world windows; touch "$W/gitlab"
 printf 'Continue~relay.example.org\nYes\nConnect\nContinue~GOOD\n' > "$W/buttons"; QR_OPEN=0 client app </dev/null >/dev/null
-grep -q "open https://relay.example.org/a/k/abc" "$W/log" && [ "$(saved port)" = 20105 ] && last "pair 127.0.0.1"; ok "app: set up, sign in, connect, pair" $?
+grep -q "open https://relay.example.org/a/k/$REQUEST" "$W/log" && [ "$(saved port)" = 20105 ] && last "pair 127.0.0.1"; ok "app: set up, sign in, connect, pair" $?
 echo Disconnect > "$W/buttons"; touch "$W/refused"; client app >/dev/null; [ ! -e "$W/up" ] && [ ! -e "$W/home/Library/LaunchAgents/local.pocket-relay.plist" ]; ok "app: can disconnect even without a connection" $?
 rm "$W/refused"; echo Connect > "$W/buttons"; touch "$W/orca-off"; client app >/dev/null; last "window ask | That did not work | Orca is not running. Open it first, then try again."; ok "app: understandable if Orca is not running" $?
 rm "$W/orca-off"; touch "$W/offline" "$W/refused"; echo Connect > "$W/buttons"; client app >/dev/null; last "window ask | That did not work | The gateway does not answer. Are you online?"; ok "app: understandable without network" $?
 
-world other; echo websocket > "$W/profile"; client setup relay.example.org >/dev/null
+# ---- The gateway must not decide whether there is a filter
+world profile-gateway; echo websocket > "$W/profile"; client setup relay.example.org > "$W/out"; [ $? != 0 ] && [ ! -e "$D/gateway" ] && grep -q "without the filter" "$W/out"; ok "the gateway asks for websocket, nobody here chose it: refused" $?
+printf 'Continue~relay.example.org\nYes\nConnect\n' > "$W/buttons"; client app </dev/null >/dev/null; [ ! -e "$D/gateway" ] && [ ! -e "$W/up" ]; ok "the same in the app: refused" $?
+echo orca > "$W/profile"; client setup relay.example.org websocket >/dev/null; [ $? != 0 ] && [ ! -e "$D/gateway" ]; ok "chosen here, but the gateway checks for Orca: refused" $?
+for bad in evil ORCA 'orca websocket' ''; do echo "$bad" > "$W/profile"; client setup relay.example.org > "$W/out"; [ $? != 0 ] && [ ! -e "$D/gateway" ]; ok "unknown profile from the gateway is not used: \"$bad\"" $?; done
+echo orca > "$W/profile"; client setup relay.example.org evil >/dev/null; [ $? != 0 ] && [ ! -e "$D/gateway" ]; ok "unknown profile chosen here: refused" $?
+client setup relay.example.org >/dev/null; [ "$(saved profile)" = orca ]; ok "without a choice it is Orca, with the filter" $?
+echo evil > "$D/profile"; QR_OPEN=0 client on <<< GOOD >/dev/null; grep -q filter.pl "$W/up"; ok "a damaged profile on disk means: with the filter" $?
+
+world ports; echo websocket > "$W/profile"; client setup relay.example.org websocket >/dev/null
+for p in 6768 6770 6799; do client port $p > "$W/out"; [ $? != 0 ] && [ ! -e "$D/local-port" ] && grep -q "Orca" "$W/out"; ok "websocket: port $p belongs to Orca, refused" $?; done
+echo 54001 > "$W/orca-port"; client port 54001 >/dev/null; [ $? != 0 ] && [ ! -e "$D/local-port" ]; ok "websocket: the port Orca really uses is refused, wherever it is" $?
+client port 6767 >/dev/null && client port 6800 >/dev/null; ok "websocket: the ports next to it are free to use" $?
+for p in 6770 54001; do echo $p > "$D/local-port"; : > "$W/log"; client on <<< GOOD > "$W/out"; [ $? != 0 ] && grep -q "Orca" "$W/out" && ! grep -q bootstrap "$W/log"; ok "websocket: port $p written to disk does not reach ssh" $?; done
+rm "$W/orca-port"; echo 3773 > "$D/local-port"; QR_OPEN=0 client on <<< GOOD >/dev/null; [ -e "$W/up" ]; a=$?; echo 3773 > "$W/orca-port"; client status > "$W/out"
+[ $a = 0 ] && grep -q "without the filter" "$W/out" && ! grep -q "connected" "$W/out"; ok "websocket: Orca took over the port of a running tunnel, status says so" $?
+client on </dev/null >/dev/null; [ $? != 0 ] && [ ! -e "$W/up" ] && [ ! -e "$W/home/$P2" ]; ok "websocket: and \"on\" ends that tunnel" $?
+
+# What counts is where the job leads, not the port that is saved now
+for case in loaded:up:6770 login:home/$P2:6770 unclear:up:nowhere; do
+  IFS=: read -r name file to <<< "$case"; world "hidden-$name"; echo websocket > "$W/profile"; client setup relay.example.org websocket >/dev/null; client port 3773 >/dev/null; QR_OPEN=0 client on <<< GOOD >/dev/null
+  sed -i '' "s/127.0.0.1:3773/127.0.0.1:$to/" "$W/$file"; client port 3774 >/dev/null; client status > "$W/out"; grep -q "without the filter" "$W/out" && ! grep -q "connected" "$W/out"; ok "websocket, $name: \"port\" does not hide a tunnel to Orca, status says so" $?
+  QR_OPEN=0 client phone >/dev/null; [ $? != 0 ] && [ ! -e "$W/up" ] && [ ! -e "$W/home/$P2" ]; ok "websocket, $name: \"phone\" ends it" $?
+done
+
+world other; echo websocket > "$W/profile"; client setup relay.example.org websocket >/dev/null
 client on </dev/null | says "port N"; ok "websocket: asks for the port of the tool" $?
 client port 70000 >/dev/null; [ $? = 1 ]; ok "websocket: impossible port refused" $?
 client port 3773 >/dev/null; QR_OPEN=0 client on <<< GOOD >/dev/null
 grep -q "127.0.0.1:20105:127.0.0.1:3773" "$W/home/Library/LaunchAgents/local.pocket-relay.plist" && [ "$(cat "$W/qr")" = "$ADDRESS" ] && ! grep -q "^pair" "$W/log"
 ok "websocket: leads to that port, shows the address, leaves Orca alone" $?
+[ "$(words "$W/home/$P2")" = "$(ssh_words 3773)" ]; ok "websocket: the job is exactly ssh with these options" $?
+client status | says "Tunnel:   connected" && ! grep -q filter.pl "$W/up" && [ ! -e "$D/filter.pl" ]; ok "websocket: no filter, that is for Orca only" $?
 
-app=$("$C/build-app.sh" "$T/build"); [ -x "$app/Contents/MacOS/start" ] && cmp -s "$C/pocket-relay" "$app/Contents/Resources/pocket-relay"; ok "the app can be built" $?
+app=$("$C/build-app.sh" "$T/build"); [ -x "$app/Contents/MacOS/start" ] && cmp -s "$C/pocket-relay" "$app/Contents/Resources/pocket-relay" && cmp -s "$C/filter.pl" "$app/Contents/Resources/filter.pl"; ok "the app can be built" $?
 DIALOG_IMAGE="$T/code.png" /usr/bin/osascript -l JavaScript "$C/dialog.js" code Title Text OK </dev/null >/dev/null; [ -s "$T/code.png" ]; ok "windows can be drawn" $?
-expected=37   # a fixed number, so that a check that no longer runs is noticed
+expected=96   # a fixed number, so that a check that no longer runs is noticed
 echo "$((n - failed)) of $n passed"; [ "$n" = "$expected" ] || { echo "FAIL  $expected checks expected"; exit 1; }; exit "$((failed > 0))"

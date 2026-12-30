@@ -49,5 +49,6 @@ A phone and a tunnel each take several of nginx's connections. Ubuntu's stock li
 |---|---|---|
 | Files | `~/Library/Application Support/pocket-relay` | `~/.config/pocket-relay` |
 | Service | LaunchAgent `local.pocket-relay` | user unit `pocket-relay.service` |
-| Port of the tool | Orca: found automatically. Others: `pocket-relay port N` | `pocket-relay on --local-port=N`, default 6768 with Orca |
+| Profile | `setup DOMAIN` for Orca, `setup DOMAIN websocket` for others. Has to match the gateway | taken from the gateway |
+| Port of the tool | Orca: found automatically. Others: `pocket-relay port N`, not a port of Orca | `pocket-relay on --local-port=N`, default 6768 with Orca |
 | Orca in an unusual place | `ORCA_CLI_COMMAND=/path/to/cli` | the same |

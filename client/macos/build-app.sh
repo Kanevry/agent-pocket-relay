@@ -5,7 +5,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; OUT="${1:-$HERE/build}/Pocket Relay.app"
 [ ! -e "$OUT" ] || { echo "$OUT exists already. Move it away first." >&2; exit 1; }
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
-cp "$HERE/pocket-relay" "$HERE/dialog.js" "$OUT/Contents/Resources/"
+cp "$HERE/pocket-relay" "$HERE/dialog.js" "$HERE/filter.pl" "$OUT/Contents/Resources/"
 cp "$HERE/Info.plist" "$OUT/Contents/"
 # shellcheck disable=SC2016  # to be expanded by the app
 printf '#!/bin/bash\nexec /bin/bash "$(dirname "$0")/../Resources/pocket-relay" app\n' > "$OUT/Contents/MacOS/start"

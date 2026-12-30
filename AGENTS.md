@@ -63,7 +63,7 @@ sudo ./install.sh --check
 
 ### 4. Connect the computer
 
-Linux needs systemd, `python3`, `ssh`, and `qrencode` for Orca. The steps below show Linux. On a Mac use `client/macos`: `phone` instead of `pair`, `port N` instead of `--local-port=N`.
+Linux needs systemd, `python3`, `ssh`, and `qrencode` for Orca. The steps below show Linux. On a Mac use `client/macos`: `phone` instead of `pair`, `port N` instead of `--local-port=N`, and `setup DOMAIN websocket` if the gateway has `PROFILE=websocket`.
 
 ```bash
 cd client/linux && ./pocket-relay setup relay.example.org
