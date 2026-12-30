@@ -7,6 +7,9 @@
   pocket-relay status         what works, what does not
   pocket-relay off            close the tunnel
   pocket-relay remove         close it, give up the enrolment and delete the key
+
+This client has no message filter of its own: only the gateway checks what reaches your tool. Whoever takes over the
+gateway can talk to the tool's port on this computer directly. Use it only with a gateway you run and trust yourself.
 """
 import getpass
 import json
@@ -142,6 +145,8 @@ def on(args):
     if systemctl("restart", UNIT).returncode:
         fail("could not start the tunnel, see: systemctl --user status pocket-relay")
     print("Tunnel started. Check: pocket-relay status. Connect a phone: pocket-relay pair")
+    print("Note: this Linux client has no message filter of its own. Whoever takes over the gateway can talk to your tool directly.\n"
+          "Use it only with a gateway you run and trust yourself.")
 
 
 def orca():

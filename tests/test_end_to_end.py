@@ -178,6 +178,7 @@ try:
     code = re.search(r"([A-Z2-7]{4}-){3}[A-Z2-7]{4}", admin("invite").stdout)[0]
     result = client("on", f"--local-port={orca.port}", answers=f"WRONG\n{code}\n")
     ok("client: enrols with a one-time code, after one wrong one", "Not accepted: wrong or expired code" in result.stdout and "Tunnel started" in result.stdout or print(result))
+    ok("client: says that it has no filter of its own", "no message filter" in result.stdout)
     address, port = read(home + "/.config/pocket-relay/address").strip(), int(read(home + "/.config/pocket-relay/port"))
     write(tmp + "/ports", str(port))
     ok("client: files are private", all(os.stat(f"{home}/.config/pocket-relay/{f}").st_mode & 0o77 == 0 for f in ("address", "id_ed25519", "port")))
@@ -316,4 +317,4 @@ try:
     ok("client: remove works without the gateway", result.returncode == 0 and "does not answer" in result.stdout and not os.path.exists(home + "/.config/pocket-relay/id_ed25519"))
 finally:
     stop(*reversed(running))
-ok.finish(43)
+ok.finish(44)

@@ -22,7 +22,9 @@
 
 The gateway sees **metadata**: people, computer names, IP addresses, times, amounts of data. With `PROFILE=orca` it does not see content, because app and desktop encrypt between them with a key that travels in the QR code, not through the gateway. With `PROFILE=websocket` it sees everything the tool does not encrypt itself.
 
-A compromised gateway can cut connections, enrol further computers and reach the tool's port on every connected computer. The client asks ssh to forward exactly one local port, so the gateway should not reach anything else. **This has not been tested against a deliberately malicious gateway.**
+A compromised gateway can cut connections, enrol further computers and reach the tool's port on every connected computer. The client asks ssh to forward exactly one local port, so the gateway should not reach anything else. We tried that with the Linux client: a gateway with the real host key reached that one port, and 15 other attempts (other ports and addresses, sockets, shell, agent, X11, tunnel device) were refused. The macOS client has not been tested this way yet.
+
+**On that one port nothing stands between a compromised gateway and your tool.** The checks of the `orca` profile run on the gateway, so whoever controls it can leave them out. The Linux client has no filter of its own. Use it only with a gateway you run and trust yourself.
 
 The private key of the host CA is on the gateway after installation. Whoever copies it can pretend to be your gateway for as long as computers trust that CA. [Move it away](operations.md#move-the-host-ca-off-the-server).
 

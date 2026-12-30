@@ -50,7 +50,7 @@ With GitLab, you sign in through the browser instead and see the code there.
 
 ## Quick start
 
-You need a fresh Ubuntu 24.04 server, a DNS name pointing to it, and TCP ports 80 and 443 open on it. Clients are included for macOS and for Linux with systemd, not for Windows.
+You need a fresh Ubuntu 24.04 server, a DNS name pointing to it, and TCP ports 80 and 443 open on it. Clients are included for macOS and for Linux with systemd, not for Windows. **The Linux client has no message filter of its own:** whoever takes over the gateway can talk to your tool directly. Use it only with a gateway you run and trust yourself.
 
 **1. Server**
 
@@ -128,7 +128,7 @@ Details and limits: [threat model](docs/threat-model.md).
 |---|---|
 | Tried for real | A first version of this design with Orca, two small Ubuntu VMs, one Mac and one iPhone with the regular store app |
 | Automated tests | Broker, enrolment and the whole chain on one machine, against a fake Orca and a fake GitLab |
-| Not tested yet | The packaged installer on a server that stays in use (it runs on a fresh Ubuntu 24.04 machine in CI: install, enrol, tunnel, block, uninstall), Android, Windows, many computers at once, a deliberately malicious gateway, other tools |
+| Not tested yet | The packaged installer on a server that stays in use (it runs on a fresh Ubuntu 24.04 machine in CI: install, enrol, tunnel, block, uninstall), Android, Windows, many computers at once, a deliberately malicious gateway with the macOS client, other tools |
 
 **T3 Code and similar tools:** the pattern is meant for them too, but they are not tested yet. Reports welcome. T3 Code already offers [its own remote access](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md), including LAN, Tailscale and SSH. This gateway forwards only WebSocket connections, always to the path `/`. Tools that also need web pages or an HTTP API will not work as is.
 

@@ -15,4 +15,5 @@ First version. **Early.** An earlier build of this design was tried on two small
 - Clients say so if Orca does not confirm that the pairing code was replaced
 - Backup instructions corrected: `relay.db` alone is not a backup
 - Optional for GitLab: `REQUIRE_2FA` and `DENY_EXTERNAL`
+- Linux client: says at every start that it has no message filter of its own
 - Clients for macOS (command line and app, not signed) and Linux (systemd user service)
