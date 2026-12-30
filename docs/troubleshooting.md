@@ -31,6 +31,8 @@ Start with `sudo ./install.sh --check` on the gateway and `pocket-relay status` 
 
 ## After an app update nobody gets in
 
+Two checks can be the reason. If phones connect and are cut right away, and the counter `cut: forbidden message` in `journalctl -u relay-broker` rises, Orca has changed its message format: this project needs an update, there is no setting for it. Otherwise it is the first message:
+
 The gateway checks Orca's first message strictly. If the app adds a field, phones are closed with 4001 and `journalctl -u relay-broker` says: `hello rejected, unknown fields: <names>`.
 
 1. Look for a newer version of this project.
@@ -45,6 +47,7 @@ Do not switch to `PROFILE=websocket` for this. That turns off the whole check.
 | Message | Meaning |
 |---|---|
 | `Permission denied` | Enrolment expired, blocked, or GitLab has not confirmed the person yet. `sudo relay-admin list` shows which. `on` (macOS) or `on --renew` (Linux) enrols again; the phone stays paired. |
+| `Permission denied` for every computer | `journalctl -u relay-sshd` says `Unsafe AuthorizedKeysCommand`: others can write to `/opt`. `sudo chmod 755 /opt`, then `sudo server/install.sh --check`. |
 | `Host key verification failed` | The gateway has a host key your CA did not sign: rebuilt without the old CA, or somebody is in between. Compare with `sudo relay-admin client-config`. Never switch the check off. |
 | `remote port forwarding failed` | The old tunnel still holds the port, for up to 90 seconds. It solves itself. |
 | Timeout | Network or gateway. Try `https://<gateway>/a/health`. |
@@ -61,10 +64,21 @@ Do not switch to `PROFILE=websocket` for this. That turns off the whole check.
 | Tunnels refused after an Ubuntu upgrade | Run `sudo ./install.sh --yes` once: newer OpenSSH counts all computers as one address |
 | Only in one office, only sometimes | Many devices behind one address: raise `PHONES_PER_IP` and `TUNNELS_PER_IP` |
 
+## Enrolling
+
+| Message | Meaning |
+|---|---|
+| `blocked by the operator` | This computer, or another one of the same person, is blocked. See [lost computer](operations.md#lost-computer-or-a-person-leaves). |
+| `no longer a member` | Removed from the group since signing in |
+| "Please switch on two-factor authentication" although it is on | GitLab did not deliver the field, or the application lacks the scope `read_user` |
+| Everybody has to enrol again | `AUTH_MODE` or `GITLAB_URL` was changed |
+| This enrolment has expired, in the browser | 10 minutes are over, or the link was used already. Start again on the computer. |
+
 ## Installer
 
 | Message | What to do |
 |---|---|
+| `NOT FINISHED` | Services may still run with the old settings. Fix the cause named above it, then `--yes` again. |
 | `no certificate` | DNS must point to this server and port 80 must be open from everywhere. Then run it again. |
 | `port 443 is used by another program` | Use a server of its own. The gateway needs the whole port. |
 | `nginx rejects the configuration` | The previous configuration is back. The lines above say why; often it is another site on the same server. |

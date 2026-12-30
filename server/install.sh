@@ -16,12 +16,19 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SERVICES="relay-enroll relay-broker relay-sshd relay-enforcer"
 NGINX_FILES="/etc/nginx/conf.d/relay-acme.conf /etc/nginx/conf.d/relay-https.conf /etc/nginx/modules-enabled/90-relay-stream.conf"
 MODE=plan YES='' PURGE='' ANY_OS='' CONFIG='' RENDER_DIR='' STAGE='' FAILED=0
+UNFINISHED=/etc/relay/unfinished APPLYING='' RESUME=''   # the file exists while running services may differ from the files
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
-cleanup() { if [ -n "$STAGE" ] && [ -z "$RENDER_DIR" ]; then rm -rf "$STAGE"; fi; }
+cleanup() {
+  if [ -n "$APPLYING" ]; then
+    printf '\ninstall.sh: NOT FINISHED. Services may still run with the old settings. Fix the cause and run it again with --yes.\n' >&2
+    printf 'To close the gateway until then: systemctl stop relay-sshd relay-broker\n' >&2
+  fi
+  if [ -n "$STAGE" ] && [ -z "$RENDER_DIR" ]; then rm -rf "$STAGE"; fi
+}
 trap cleanup EXIT
 
 while [ $# -gt 0 ]; do
@@ -44,7 +51,7 @@ done
 DOMAIN='' PROFILE=orca AUTH_MODE=code GITLAB_URL='' GITLAB_CLIENT_ID='' GITLAB_GROUP='' GITLAB_TOKEN_FILE=''
 VALID_HOURS=720 CHECK_SECONDS=60 GRACE_MINUTES=30 RETENTION_DAYS=30
 MACHINES_PER_PERSON=5 PHONES_PER_MACHINE=10 PHONES_PER_IP=50 TUNNELS_PER_IP=50
-HELLO_EXTRA_FIELDS='' ACME_EMAIL='' TLS_CERT='' TLS_KEY=''
+REQUIRE_2FA=no DENY_EXTERNAL=no HELLO_EXTRA_FIELDS='' ACME_EMAIL='' TLS_CERT='' TLS_KEY=''
 
 number() { # NAME VALUE MIN MAX
   if ! [[ "$2" =~ ^(0|[1-9][0-9]{0,5})$ ]] || [ "$2" -lt "$3" ] || [ "$2" -gt "$4" ]; then
@@ -61,13 +68,13 @@ load_config() {
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1)); line=${line%$'\r'}
     [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
-    [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]] || die "$CONFIG line $n: expected KEY=value"
+    [[ "$line" =~ ^([A-Z0-9_]+)=(.*)$ ]] || die "$CONFIG line $n: expected KEY=value"
     key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
     [[ "$value" =~ ^[A-Za-z0-9._:/@,+-]*$ ]] || die "$CONFIG line $n: $key contains quotes, spaces or unusual characters"
     case "$key" in
       DOMAIN|PROFILE|AUTH_MODE|GITLAB_URL|GITLAB_CLIENT_ID|GITLAB_GROUP|GITLAB_TOKEN_FILE|VALID_HOURS|CHECK_SECONDS|GRACE_MINUTES|\
       RETENTION_DAYS|MACHINES_PER_PERSON|PHONES_PER_MACHINE|PHONES_PER_IP|TUNNELS_PER_IP|HELLO_EXTRA_FIELDS|ACME_EMAIL|\
-      TLS_CERT|TLS_KEY) printf -v "$key" '%s' "$value" ;;
+      TLS_CERT|TLS_KEY|REQUIRE_2FA|DENY_EXTERNAL) printf -v "$key" '%s' "$value" ;;
       *) die "$CONFIG line $n: unknown setting $key" ;;
     esac
   done < "$CONFIG"
@@ -83,6 +90,9 @@ load_config() {
       [[ "$GITLAB_GROUP" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] || die "GITLAB_GROUP must be the full path of a group" ;;
     *) die "AUTH_MODE must be code or gitlab" ;;
   esac
+  for key in REQUIRE_2FA DENY_EXTERNAL; do
+    case "${!key}" in no) ;; yes) [ "$AUTH_MODE" = gitlab ] || die "$key only works with AUTH_MODE=gitlab" ;; *) die "$key must be yes or no" ;; esac
+  done
   number VALID_HOURS "$VALID_HOURS" 1 8760
   number CHECK_SECONDS "$CHECK_SECONDS" 10 3600
   number GRACE_MINUTES "$GRACE_MINUTES" 1 1440
@@ -140,7 +150,8 @@ render() {
     printf 'ORIGIN=https://%s\nPROFILE=%s\nAUTH_MODE=%s\nVALID_S=%s\nCHECK_S=%s\nGRACE_S=%s\nRETENTION_S=%s\nMACHINES_PER_PERSON=%s\n' \
       "$DOMAIN" "$PROFILE" "$AUTH_MODE" $((VALID_HOURS * 3600)) "$CHECK_SECONDS" $((GRACE_MINUTES * 60)) $((RETENTION_DAYS * 86400)) "$MACHINES_PER_PERSON"
     if [ "$AUTH_MODE" = gitlab ]; then
-      printf 'GITLAB_URL=%s\nGITLAB_CLIENT_ID=%s\nGITLAB_GROUP=%s\n' "$GITLAB_URL" "$GITLAB_CLIENT_ID" "$GITLAB_GROUP"
+      printf 'GITLAB_URL=%s\nGITLAB_CLIENT_ID=%s\nGITLAB_GROUP=%s\nREQUIRE_2FA=%s\nDENY_EXTERNAL=%s\n' \
+        "$GITLAB_URL" "$GITLAB_CLIENT_ID" "$GITLAB_GROUP" "$REQUIRE_2FA" "$DENY_EXTERNAL"
     fi
   } > "$STAGE/etc/relay/enroll.env"
   cp "$CONFIG" "$STAGE/etc/relay/config.env"
@@ -166,6 +177,9 @@ packages() { # prints the missing ones
 
 port_owner() { local out; out=$(ss -Hltnp "sport = :$1"); case "$out" in '') ;; *'"nginx"'*) say nginx ;; *) say other ;; esac; }
 
+# sshd refuses a key program below a directory that others can write to, and is right: they could replace it.
+opt_is_safe() { [ -z "$(find /opt/. -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; }
+
 preflight() {
   local os owner missing=0
   need_root
@@ -186,6 +200,7 @@ preflight() {
   elif ! getent ahosts "$DOMAIN" >/dev/null; then
     say "MISSING  $DOMAIN has no DNS record yet. Create it and point it to this server"; missing=1
   fi
+  if ! opt_is_safe; then say "MISSING  /opt is writable for other users. sshd would refuse every computer. Fix: chmod 755 /opt"; missing=1; fi
   return "$missing"
 }
 
@@ -194,6 +209,7 @@ preflight() {
 plan() {
   local p files s
   p=$(packages); files=$(changed_files)
+  if [ -f "$UNFINISHED" ]; then say "The last run was not finished. All services will be restarted."; say; fi
   say "Gateway: $DOMAIN, profile: $PROFILE, enrolment: $AUTH_MODE"
   if [ "$PROFILE" = websocket ]; then say "Profile websocket: the gateway does not check content. The tool itself must authenticate its users."; fi
   step "Packages to install"; say "${p:-none}"
@@ -216,7 +232,7 @@ copy() { # copies one file if it changed, returns 0 if it did
 }
 
 nginx_apply() { # FILE...: installs nginx files, and takes them back if nginx does not accept them
-  local f backup any=''
+  local f backup any=$RESUME
   backup=$(mktemp -d)
   for f in "$@"; do if [ -f "$f" ]; then cp -p "$f" "$backup/"; fi; done
   for f in "$@"; do if copy "$f"; then any=1; fi; done
@@ -231,6 +247,7 @@ nginx_apply() { # FILE...: installs nginx files, and takes them back if nginx do
 
 apply() {
   local p f s try dirty='' restart=" "
+  APPLYING=1
   p=$(packages)
   if [ -n "$p" ]; then
     step "Installing packages"
@@ -247,7 +264,12 @@ apply() {
   done
   usermod -p '*' relay-tunnel   # no password, but not "locked" either: sshd refuses keys for locked accounts
   install -d -m 755 -o root -g root /etc/relay /etc/relay/ssh /etc/relay/blocked /opt/relay /var/lib/relay-acme
-  if [ "$AUTH_MODE" = gitlab ] && [ -s "${GITLAB_TOKEN_FILE:-/nonexistent}" ] && ! cmp -s "$GITLAB_TOKEN_FILE" /etc/relay/gitlab-token; then
+  if [ -f "$UNFINISHED" ]; then
+    say "the last run was not finished: restarting everything"; RESUME=1; dirty=1; restart=" ${SERVICES// /  } "
+  fi
+  : > "$UNFINISHED"
+  if [ "$AUTH_MODE" = gitlab ] && [ -s "${GITLAB_TOKEN_FILE:-/nonexistent}" ] && [ "$GITLAB_TOKEN_FILE" -nt /etc/relay/gitlab-token ]; then
+    # only if newer, otherwise a forgotten file would bring back a token that was renewed since
     install -m 600 -o root -g root "$GITLAB_TOKEN_FILE" /etc/relay/gitlab-token
     restart="$restart relay-enroll "; say "stored the GitLab token in /etc/relay/gitlab-token, you can delete $GITLAB_TOKEN_FILE"
   fi
@@ -270,6 +292,7 @@ apply() {
   if [ ! -f /etc/relay/ssh/host_ca.pub ]; then
     ssh-keygen -q -t ed25519 -N '' -C relay-host-ca -f /etc/relay/ssh/host_ca; say "created the SSH host CA"
   fi
+  chmod 644 /etc/relay/ssh/host_ca.pub   # relay-enroll hands it out
   f=''; if [ -f /etc/relay/ssh/host_key-cert.pub ]; then f=$(ssh-keygen -Lf /etc/relay/ssh/host_key-cert.pub); fi
   if [[ "$f" != *" $DOMAIN"$'\n'* ]]; then   # first installation, or DOMAIN changed
     /usr/local/sbin/relay-admin rotate-host-key --no-restart; restart="$restart relay-sshd "
@@ -293,6 +316,7 @@ apply() {
     done
   fi
   nginx_apply /etc/nginx/conf.d/relay-https.conf /etc/nginx/modules-enabled/90-relay-stream.conf
+  rm -f "$UNFINISHED"; APPLYING=''
 
   step "Check"
   sleep 3
@@ -312,6 +336,7 @@ ssh_banner() { # what answers on 443 if the client speaks SSH?
 check() {
   local s out rc files
   FAILED=0
+  if [ -f "$UNFINISHED" ]; then result 1 "the last run was not finished, services may run with old settings. Run it again with --yes"; fi
   for s in $SERVICES nginx; do rc=0; systemctl is-active --quiet "$s" || rc=1; result $rc "service $s is running"; done
   files=$(changed_files); rc=0; [ -z "$files" ] || rc=1
   result $rc "installed files match this version and configuration${files:+, different: ${files//$'\n'/ }}"
@@ -326,14 +351,26 @@ check() {
 sys.exit(not all(json.load(open(f"/var/lib/relay/{n}.json"))["valid_until"] > time.time() for n in ("routes", "keys")))' 2>/dev/null || rc=1
   result $rc "lists of valid computers are fresh"
   rc=0; /usr/sbin/sshd -t -f /etc/relay/sshd_config 2>/dev/null || rc=1; result $rc "sshd accepts its configuration"
+  rc=0; opt_is_safe || rc=1; result $rc "only root can write to /opt (sshd insists on it)"
   if [ -f /etc/relay/ssh/host_ca ]; then say " note the private key of the host CA is on this server. Better: move it away, see docs/operations.md"; fi
   return "$FAILED"
+}
+
+purge() {
+  local s
+  rm -rf /etc/relay /var/lib/relay /var/lib/relay-acme
+  for s in relay relay-tunnel; do if id "$s" >/dev/null 2>&1; then userdel "$s"; fi; done
+  say "Deleted keys, token, enrolments and users."
 }
 
 uninstall() {
   local f s
   need_root
-  [ -f /etc/relay/manifest ] || die "nothing installed here (no /etc/relay/manifest)"
+  if [ ! -f /etc/relay/manifest ]; then   # programs are gone already, --purge may still have work to do
+    if [ -z "$PURGE" ] || { [ ! -e /etc/relay ] && [ ! -e /var/lib/relay ]; }; then die "nothing installed here (no /etc/relay/manifest)"; fi
+    if [ -n "$YES" ]; then purge; else say "Would delete: /etc/relay, /var/lib/relay, users relay and relay-tunnel. Add --yes to do it."; fi
+    return
+  fi
   if [ -z "$YES" ]; then
     say "Would stop and disable: $SERVICES"; say "Would delete:"; cat /etc/relay/manifest
     if [ -n "$PURGE" ]; then say "/etc/relay (host CA, token), /var/lib/relay (enrolments), users relay and relay-tunnel"
@@ -348,13 +385,10 @@ uninstall() {
       /opt/relay/*|/etc/relay/*|/usr/local/sbin/relay-*|/etc/systemd/system/relay-*|/etc/nginx/*relay-*) rm -f "$f" ;;
     esac
   done < /etc/relay/manifest
-  rm -f /etc/relay/manifest; rmdir /opt/relay /var/lib/relay-acme 2>/dev/null || true
+  rm -f /etc/relay/manifest "$UNFINISHED"; rmdir /opt/relay /var/lib/relay-acme 2>/dev/null || true
   systemctl daemon-reload
   if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi
-  if [ -n "$PURGE" ]; then
-    rm -rf /etc/relay /var/lib/relay /var/lib/relay-acme
-    for s in relay relay-tunnel; do if id "$s" >/dev/null 2>&1; then userdel "$s"; fi; done
-  fi
+  if [ -n "$PURGE" ]; then purge; fi
   say "Removed. If you no longer need the certificate: certbot delete --cert-name <your domain>"
 }
 

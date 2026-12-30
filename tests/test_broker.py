@@ -1,11 +1,12 @@
 """Broker against a fake Orca and a fake WebSocket tool: path, protocol version, limits, blocking, and what happens when the route list is unusable."""
+import base64
 import hashlib
 import json
 import os
 import tempfile
 import time
 
-from helper import HELLO, Checks, FakeOrca, Peer, free_port, free_tunnel_port, listens, service, stop, wait_for
+from helper import HELLO, Checks, FakeOrca, Peer, free_port, free_tunnel_port, listens, sealed, service, stop, wait_for
 
 ok, tmp = Checks(), tempfile.mkdtemp()
 orca = FakeOrca(free_tunnel_port())  # stands where the end of the tunnel would be
@@ -67,16 +68,34 @@ try:
     hello(json.dumps(HELLO).replace('"v": 2', '"v": 1, "v": 2'))
     ok("hello is serialised again, hidden duplicates are gone", orca.hellos[-1].count(b'"v"') == 1)
 
-    p = session()
-    for what, opcode, data in (("binary", 2, os.urandom(300)), ("Base64 text", 1, b"QUJD" * 50), ("large binary", 2, os.urandom(200_000))):
-        p.send(opcode, data)
-        ok(f"{what} passes unchanged", p.receive() == (opcode, data))
-    p.send(1, b"QUJD", fin=False)
-    p.send(0, b"{}")
-    ok("readable text after the hello ends the connection, also in fragments", p.receive() in (None, (1, b"QUJD")) and p.receive() is None)
-    p = session()
-    p.send(1, json.dumps(HELLO))
-    ok("a second hello ends the connection", p.receive() is None)
+    def answers(*frames):
+        """What comes back for frames after the hello. The fake Orca echoes everything that reaches it."""
+        p = session()
+        try:
+            for opcode, data, fin in frames:
+                p.send(opcode, data, fin=fin)
+        except OSError:
+            pass  # already cut
+        got = []
+        p.sock.settimeout(1.5)
+        while (message := p.receive()) is not None:
+            got.append(message)
+        p.close()
+        return got
+
+    for what, message in (("binary", (2, sealed(2))), ("text", (1, sealed(1))), ("large binary", (2, sealed(2, 200_000))),
+                          ("smallest binary", (2, sealed(2, 82))), ("smallest text", (1, sealed(1, 82)))):
+        ok(f"sealed message passes unchanged: {what}", answers((*message, True)) == [message])
+    first = sealed(2)
+    ok("sealed message in fragments passes", answers((2, first, False), (0, b"more", True)) == [(2, first), (0, b"more")])
+    ok("ping passes", answers((9, b"", True), (2, first, True)) == [(9, b""), (2, first)])
+    padded = json.dumps(HELLO).encode()
+    for what, opcode, data in (("a second hello as text", 1, padded), ("JSON as binary", 2, padded), ("Base64 without the structure", 1, base64.b64encode(padded)),
+                               ("other version", 2, sealed(2, version=1)), ("other direction", 2, sealed(2, direction=1)),
+                               ("kind does not match the frame", 2, sealed(2, kind=0)), ("too short, binary", 2, sealed(2, 81)), ("too short, text", 1, sealed(1, 81))):
+        ok(f"after the hello, not a byte passes: {what}", answers((opcode, data, True)) == [])
+    ok("readable text in a later fragment does not pass", answers((1, sealed(1), False), (0, b"{}", True))[1:] == [])
+    ok("after a refused message nothing passes any more", answers((2, first, True), (1, padded, True), (2, first, True)) in ([], [(2, first)]))
 
     open_ones = [session() for _ in range(3)]
     ok("connection limit per computer", hello(json.dumps(HELLO)) == "404")

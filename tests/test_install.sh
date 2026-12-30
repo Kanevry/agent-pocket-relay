@@ -30,9 +30,10 @@ GITLAB_TOKEN_FILE=/root/gitlab-token
 VALID_HOURS=1
 PHONES_PER_IP=70
 TUNNELS_PER_IP=30
+REQUIRE_2FA=yes
 C
 ok "GitLab configuration renders" $?
-has gitlab/etc/relay/enroll.env GITLAB_URL=https://gitlab.example.org && has gitlab/etc/relay/enroll.env GITLAB_GROUP=example/relay && has gitlab/etc/relay/enroll.env VALID_S=3600; ok "settings reach the enrolment service" $?
+has gitlab/etc/relay/enroll.env GITLAB_URL=https://gitlab.example.org && has gitlab/etc/relay/enroll.env GITLAB_GROUP=example/relay && has gitlab/etc/relay/enroll.env VALID_S=3600 && has gitlab/etc/relay/enroll.env REQUIRE_2FA=yes && has gitlab/etc/relay/enroll.env DENY_EXTERNAL=no; ok "settings reach the enrolment service" $?
 grep -q '^LoadCredential=gitlab-token:' "$T/gitlab/etc/systemd/system/relay-enroll.service"; ok "the token is passed as a systemd credential" $?
 has gitlab/etc/relay/broker.env PROFILE=websocket; ok "profile reaches the broker" $?
 has gitlab/etc/nginx/modules-enabled/90-relay-stream.conf 'relay_ip 100;'; ok "limits reach nginx" $?
@@ -52,6 +53,8 @@ unknown mode|DOMAIN=relay.example.org\nAUTH_MODE=github
 unknown profile|DOMAIN=relay.example.org\nPROFILE=http
 GitLab without group|DOMAIN=relay.example.org\nAUTH_MODE=gitlab\nGITLAB_URL=https://gitlab.example.org\nGITLAB_CLIENT_ID=x
 GitLab without TLS|DOMAIN=relay.example.org\nAUTH_MODE=gitlab\nGITLAB_URL=http://gitlab.example.org\nGITLAB_CLIENT_ID=x\nGITLAB_GROUP=a
+second factor without GitLab|DOMAIN=relay.example.org\nREQUIRE_2FA=yes
+neither yes nor no|DOMAIN=relay.example.org\nDENY_EXTERNAL=true
 no number|DOMAIN=relay.example.org\nVALID_HOURS=soon
 number out of range|DOMAIN=relay.example.org\nVALID_HOURS=99999
 grace shorter than two checks|DOMAIN=relay.example.org\nGRACE_MINUTES=1\nCHECK_SECONDS=60

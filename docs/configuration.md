@@ -13,6 +13,8 @@ One file, `server/config.env`: `KEY=value`, no quotes, no spaces. It is read, ne
 | `GITLAB_CLIENT_ID` | | ID of the OAuth application, see below |
 | `GITLAB_GROUP` | | Full path of the group. Only **direct**, active members count, never inherited ones. |
 | `GITLAB_TOKEN_FILE` | | File on the server with the group access token. Copied to `/etc/relay/gitlab-token`; you can delete the original. |
+| `REQUIRE_2FA` | `no` | `yes`: at every sign-in, GitLab must confirm that the account has two-factor authentication. Only mode `gitlab`. |
+| `DENY_EXTERNAL` | `no` | `yes`: refuses accounts that GitLab marks as external. Only mode `gitlab`. |
 | `VALID_HOURS` | `720` | How long an enrolment lasts (1 to 8760). Applies to new enrolments and renewals. |
 | `CHECK_SECONDS` | `60` | How often GitLab is asked who is still a member. Larger: removal takes effect later. |
 | `GRACE_MINUTES` | `30` | How long people stay connected while GitLab does not answer. |
@@ -26,10 +28,13 @@ One file, `server/config.env`: `KEY=value`, no quotes, no spaces. It is read, ne
 
 Fixed on purpose: lists expire after 3 minutes, enforcer and broker check every 3 seconds, an enrolment has 10 minutes and 5 attempts, codes from `invite` are valid once and for 10 minutes.
 
+**Changing `AUTH_MODE` or `GITLAB_URL`** puts every computer out: people are stored together with where they come from. Everybody enrols again.
+
 ## GitLab
 
-1. **Group.** Create one just for this, for example `example/relay`, and add people directly. Require two-factor authentication there; the gateway does not check it.
-2. **Application.** An OAuth application in GitLab: redirect URI `https://relay.example.org/a/callback`, **not** confidential, scope `openid` only. Its ID goes into `GITLAB_CLIENT_ID`. There is no secret, the gateway uses PKCE.
+1. **Group.** Create one just for this, for example `example/relay`, and add people directly. Require two-factor authentication there. `REQUIRE_2FA=yes` checks it at sign-in as well.
+2. **Application.** An OAuth application in GitLab: redirect URI `https://relay.example.org/a/callback`, **not** confidential, scope `openid`, plus `read_user` if you use `REQUIRE_2FA` or `DENY_EXTERNAL`. Its ID goes into `GITLAB_CLIENT_ID`. There is no secret, the gateway uses PKCE.
+   With `read_user` the gateway asks GitLab once about the account and revokes the personal token right away. If GitLab leaves out one of the fields, the sign-in is refused.
 3. **Token.** A group access token of the same group, role Guest, scope `read_api`. Write it into a file only root can read. **It expires**, and then everybody is out after `GRACE_MINUTES`. Put the date into your calendar, see [renewing it](operations.md#renew-the-gitlab-token).
 
 Other identity providers, GitHub for example, are not supported yet.

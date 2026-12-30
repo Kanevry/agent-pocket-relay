@@ -26,6 +26,10 @@ UNIT_DIR = os.path.join(os.path.expanduser("~"), ".config", "systemd", "user")
 KEY = DIR + "/id_ed25519"
 
 
+class Unreachable(Exception):
+    """The gateway gave no usable answer."""
+
+
 def fail(message):
     sys.exit(f"pocket-relay: {message}")
 
@@ -48,6 +52,13 @@ def gateway():
     return read("gateway") or fail("no gateway yet. First: pocket-relay setup DOMAIN")
 
 
+def checked(address):
+    """Only wss://<your gateway>/r/<43 characters> may reach the tool, whatever the gateway answers."""
+    if not re.fullmatch(rf"wss://{re.escape(gateway())}/r/[A-Za-z0-9_-]{{43}}", str(address)):
+        fail("this address does not belong to your gateway, it is not used. Start again: pocket-relay remove, setup, on")
+    return address
+
+
 def call(path, data=None):
     """Talk to the gateway. POCKET_RELAY_PORT exists for tests; the gateway itself always uses 443."""
     port = os.environ.get("POCKET_RELAY_PORT", "443")
@@ -60,9 +71,9 @@ def call(path, data=None):
         try:
             return json.dumps({"error": json.load(e)["error"]})
         except (ValueError, KeyError):
-            fail(f"the gateway answered with status {e.code}")
+            raise Unreachable(f"the gateway answered with status {e.code}") from e
     except (OSError, ssl.SSLError) as e:
-        fail(f"the gateway does not answer: {getattr(e, 'reason', e)}")
+        raise Unreachable(f"the gateway does not answer: {getattr(e, 'reason', e)}") from e
 
 
 def systemctl(*args):
@@ -110,7 +121,7 @@ def enrol():
     else:
         fail("start again with: pocket-relay on")
     if answer["address"]:
-        write("address", answer["address"])
+        write("address", checked(answer["address"]))
     write("port", str(int(answer["port"])))
 
 
@@ -146,6 +157,7 @@ def pairing_link(address):
 
 def pair(_):
     address = read("address") or fail("not enrolled yet. First: pocket-relay on")
+    checked(address)
     if read("profile") != "orca":
         print("Address for your tool's app. It is a secret, but no replacement for the login of the tool:\n")
         return print(f"  {address}")
@@ -161,7 +173,11 @@ def pair(_):
 
 
 def status(_):
-    print(f"Gateway:   {gateway()} ({'reachable' if call('/a/health') == 'ok' else 'not reachable'})")
+    try:
+        reachable = "reachable" if call("/a/health") == "ok" else "strange answer"
+    except Unreachable as e:
+        reachable = f"not reachable: {e}"
+    print(f"Gateway:   {gateway()} ({reachable})")
     print(f"Enrolled:  {'yes, port ' + read('port') if read('port') else 'no'}")
     print(f"Tunnel:    {systemctl('is-active', UNIT).stdout.strip() or 'unknown'}")
     log = subprocess.run(["journalctl", "--user", "-u", UNIT, "-n", "3", "--no-pager", "-o", "cat"], capture_output=True, text=True)
@@ -176,8 +192,10 @@ def off(_):
 def remove(args):
     off(args)
     if read("address"):
-        with open(KEY + ".pub", encoding="utf-8") as f:
-            call("/a/leave", {"address": read("address"), "key": " ".join(f.read().split()[:2])})
+        try:
+            call("/a/leave", {"address": read("address"), "key": " ".join(read("id_ed25519.pub").split()[:2])})
+        except Unreachable:
+            print("The gateway does not answer. Its entry for this computer runs out by itself.")
     for name in ("gateway", "known_hosts", "profile", "local-port", "port", "address", "tunnel.env", "id_ed25519", "id_ed25519.pub"):
         if os.path.exists(f"{DIR}/{name}"):
             os.remove(f"{DIR}/{name}")
@@ -189,4 +207,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)
-    commands[sys.argv[1]](sys.argv[2:])
+    try:
+        commands[sys.argv[1]](sys.argv[2:])
+    except Unreachable as error:
+        fail(str(error))

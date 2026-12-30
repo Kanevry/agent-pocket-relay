@@ -48,7 +48,7 @@ Inside the gateway everything except 443 and 80 listens on `127.0.0.1`.
 | Decision | Reason |
 |---|---|
 | **Lists expire after 3 minutes** and are written every 15 seconds | If enrolment dies or hangs, access ends instead of lasting forever. Missing, broken or old always means: nobody. |
-| **A block is a marker file**, checked by broker, sshd and enforcer | It works even if the database and both lists are damaged, and signing in again does not lift it. |
+| **A block is a marker file**, checked by broker, sshd and enforcer | It works even if the database and both lists are damaged, and signing in again does not lift it. Through the database it also keeps the person from enrolling. |
 | **Host keys are signed by an SSH CA** | Computers trust the CA for this one name. The server and its key can be replaced without touching any computer. |
 | **A separate sshd** | Your own administrative access stays as it is. |
 | **Orca's own protocol, unmodified app** | Pairing codes may carry any `wss://` address. Nothing in Orca is patched. |

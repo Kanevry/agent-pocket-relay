@@ -17,8 +17,10 @@ They use only 127.0.0.1, temporary directories and invented people.
 ```bash
 python3 tests/test_broker.py
 python3 tests/test_enroll.py        # about a minute
+python3 tests/test_revocation.py    # who lost access stays out
 python3 tests/test_end_to_end.py    # needs nginx (with stream), sshd and lsof
 tests/test_install.sh
+tests/test_install_run.sh           # with stand-ins for systemctl, nginx and apt
 tests/test_macos_client.sh          # macOS only
 shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh tests/*.sh
 ```

@@ -8,4 +8,6 @@ First version. **Early.** An earlier build of this design was tried on two small
 - Enrolment through a GitLab group or with one-time codes
 - Profiles `orca` (checks the pairing protocol) and `websocket` (does not check content)
 - Host keys signed by an SSH CA, blocking per computer, lists that expire by themselves
+- Changes after a second reading of the code: a block also covers key and person; membership is checked again when a code is typed; people are bound to their identity provider; an unfinished installation is remembered and reported; after the first message only the encrypted v2 format passes; clients only accept addresses of their own gateway
+- Optional for GitLab: `REQUIRE_2FA` and `DENY_EXTERNAL`
 - Clients for macOS (command line and app, not signed) and Linux (systemd user service)

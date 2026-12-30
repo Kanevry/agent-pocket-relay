@@ -3,12 +3,17 @@
 # machine: it changes the system. Uses a certificate of its own instead of Let's Encrypt.
 #   sudo DISPOSABLE=yes tests/install-smoke.sh
 set -euo pipefail
-[ "${DISPOSABLE:-}" = yes ] && [ "$(id -u)" = 0 ] || { echo "needs root and DISPOSABLE=yes, read the first lines"; exit 2; }
+if [ "${DISPOSABLE:-}" != yes ] || [ "$(id -u)" != 0 ]; then echo "needs root and DISPOSABLE=yes, read the first lines"; exit 2; fi
 R="$(cd "$(dirname "$0")/.." && pwd)"; T=$(mktemp -d); D=relay.example.org
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=$D" -addext "subjectAltName=DNS:$D" \
   -keyout "$T/key.pem" -out "$T/cert.pem" 2>/dev/null
 printf 'DOMAIN=%s\nTLS_CERT=%s\nTLS_KEY=%s\n' "$D" "$T/cert.pem" "$T/key.pem" > "$T/config.env"
 export CURL_CA_BUNDLE="$T/cert.pem"
+finish() { local rc=$?; if [ "$rc" != 0 ]; then journalctl --no-pager -n 40 -u "relay-*"; fi; exit "$rc"; }
+trap finish EXIT
+
+echo "### refuses a writable /opt (GitHub runners have one)"
+chmod 777 /opt; if "$R/server/install.sh" --config "$T/config.env" --yes; then exit 1; fi; [ ! -e /etc/relay ]; chmod 755 /opt
 
 echo "### plan changes nothing";  "$R/server/install.sh" --config "$T/config.env"; [ ! -e /etc/relay ]
 echo "### install";               "$R/server/install.sh" --config "$T/config.env" --yes

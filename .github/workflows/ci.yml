@@ -17,8 +17,10 @@ jobs:
           python3 -c 'import yaml; yaml.safe_load(open("docs/examples/cloud-init.yaml"))'
       - run: shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh tests/*.sh
       - run: tests/test_install.sh
+      - run: tests/test_install_run.sh
       - run: python3 tests/test_broker.py
       - run: python3 tests/test_enroll.py
+      - run: python3 tests/test_revocation.py
       - run: python3 tests/test_end_to_end.py
   macos:
     runs-on: macos-latest
@@ -38,4 +40,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: {fetch-depth: 0}
-      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 dir --no-banner --redact /repo
+      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir --no-banner --redact /repo

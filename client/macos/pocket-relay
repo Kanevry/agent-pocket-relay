@@ -24,6 +24,8 @@ tell() { if [ -n "$WINDOWS" ]; then window ask "$1" "$2" OK </dev/null >/dev/nul
 die() { if [ -n "$WINDOWS" ]; then window ask "That did not work" "$*" OK </dev/null >/dev/null; else say "pocket-relay: $*" >&2; fi; exit 1; }
 saved() { if [ -f "$DIR/$1" ]; then cat "$DIR/$1"; fi; }
 save() { (umask 077; mkdir -p "$DIR"; printf '%s\n' "$2" > "$DIR/$1"); }
+# Only wss://<your gateway>/r/<43 characters> may reach the tool, whatever the gateway answers.
+check_address() { [[ "$1" =~ ^wss://([a-z0-9.-]+)/r/[A-Za-z0-9_-]{43}$ ]] && [ "${BASH_REMATCH[1]}" = "$(saved gateway)" ]; }
 field() { plutil -extract "$2" raw -o - - <<<"$1" 2>/dev/null || true; }
 post() { curl -sS -m 25 --proto '=https' -H 'Content-Type: application/json' --data-binary @- "https://$(saved gateway)$1"; }
 
@@ -55,7 +57,7 @@ need_tool() {
     [ "${p%%$'\n'*}" = Continue ] || exit 0; set_port "${p#*$'\n'}"
   fi
 }
-set_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -lt 65536 ] || die "This is not a port number."; save local-port "$1"; }
+set_port() { if ! [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$1" -ge 65536 ]; then die "This is not a port number."; fi; save local-port "$1"; }
 
 # ---- Tunnel
 
@@ -101,7 +103,7 @@ setup() {
   [ -z "$(saved gateway)" ] || [ "$(saved gateway)" = "$domain" ] || die "Another gateway is set up here. Remove it first: pocket-relay remove"
   config=$(curl -fsS -m 25 --proto '=https' "https://$domain/a/client-config") || die "$domain does not answer like a gateway."
   line=$(awk -F= '$1 == "GATEWAY" {v = $2} END {print v}' <<<"$config"); ca=$(sed -n 's/^HOST_CA=//p' <<<"$config")
-  [ "$line" = "$domain" ] && [[ "$ca" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]{68}$ ]] || die "$domain is not a gateway, or it is not set up yet."
+  if [ "$line" != "$domain" ] || ! [[ "$ca" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]{68}$ ]]; then die "$domain is not a gateway, or it is not set up yet."; fi
   print=$(ssh-keygen -lf - <<<"$ca" | awk '{print $2}')
   if [ -n "$WINDOWS" ]; then
     [ "$(window ask "Is this your gateway?" "$domain identifies itself with this host CA. Compare it with the output of “sudo relay-admin client-config” on the server, or ask its operator: $print" "Yes" "Cancel" </dev/null)" = Yes ] || exit 0
@@ -130,8 +132,12 @@ enrol() { # true: new address, false: keep it, phones stay connected
     hint="Not accepted: $(field "$answer" error). Please try again ($i of 5)."; answer=''
   done
   [ -n "$answer" ] || die "Too many attempts. Please start again."
+  code=$(field "$answer" address)
+  if [ -n "$code" ]; then
+    check_address "$code" || die "The gateway sent a strange address. It is not used."
+    save address "$code"
+  fi
   save port "$(field "$answer" port)"
-  code=$(field "$answer" address); if [[ "$code" == wss://* ]]; then save address "$code"; fi
 }
 connect() { # opens the tunnel with what is there, renews the enrolment if the gateway no longer accepts it
   if [ -n "$(saved port)" ] && [ -n "$(saved address)" ]; then
@@ -152,6 +158,7 @@ phones() { local pid; pid=$(tunnel_pid); if [ -z "$pid" ]; then echo 0; return; 
 phone() {
   local address before w i=0 seen=0 link limit=${QR_S:-120}
   address=$(saved address); [ -n "$address" ] || die "This Mac is not connected yet."
+  check_address "$address" || die "The saved address does not belong to your gateway. Get a new one: pocket-relay new-address"
   if ! is_orca; then
     printf '%s' "$address" | window qr "Address for your phone" "This is the secret address of this Mac. It does not replace the login of your tool." Done >/dev/null; return
   fi

@@ -23,9 +23,10 @@ No access to the computer? `sudo relay-block PORT` on the gateway.
 ## Lost computer, or a person leaves
 
 1. Mode `gitlab`: remove the person from the group. All their computers are cut off after about a minute.
-2. `sudo relay-block PORT` for each computer. It works at once, survives signing in again and does not need an intact database.
+2. `sudo relay-block PORT` for each computer. It works at once and does not need an intact database. **The person cannot enrol or renew any computer** while one of theirs is blocked; those already enrolled stay connected.
+3. Somebody who stays and gets a new computer: once their GitLab sessions are ended and the password is changed, `sudo relay-admin unblock PORT --person-only`. The old computer stays blocked.
 
-`sudo relay-admin unblock PORT` takes it back.
+`sudo relay-admin unblock PORT` takes the whole block back.
 
 **Emergency brake for everybody:** `sudo systemctl stop relay-sshd relay-broker`
 
@@ -49,7 +50,7 @@ sudo ./install.sh             # shows which files would change
 sudo ./install.sh --yes && sudo ./install.sh --check
 ```
 
-Only services whose files changed are restarted. Restarting `relay-broker` cuts phones, restarting `relay-sshd` cuts tunnels; tunnels come back by themselves. After an upgrade of Ubuntu, run it once as well: newer versions of OpenSSH need one more line, which the installer adds.
+Only services whose files changed are restarted. **If a run stops with `NOT FINISHED`**, services may still use the old settings: fix the cause and run it again, it then restarts all of them. `--check` reports this state too. Restarting `relay-broker` cuts phones, restarting `relay-sshd` cuts tunnels; tunnels come back by themselves. After an upgrade of Ubuntu, run it once as well: newer versions of OpenSSH need one more line, which the installer adds.
 
 ## Move the host CA off the server
 
@@ -73,7 +74,7 @@ Computers accept the new key without any change. An SSH CA cannot recall the old
 
 ## Rebuild on a new server
 
-1. Copy `host_ca` and `host_ca.pub` to `/etc/relay/ssh/` on the new server (owner root, mode 600) **before** the first `install.sh --yes`.
+1. Copy `host_ca` and `host_ca.pub` to `/etc/relay/ssh/` on the new server (owner root; mode 600 for `host_ca`, 644 for `host_ca.pub`) **before** the first `install.sh --yes`.
 2. Point DNS to the new server before installing, otherwise there is no certificate.
 3. To keep enrolments: stop `relay-enroll` on both servers, copy `/var/lib/relay/relay.db` (owner `relay`, mode 600) and the files in `/etc/relay/blocked/`, start `relay-enroll` on the new one.
 

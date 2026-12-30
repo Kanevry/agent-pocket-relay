@@ -1,0 +1,15 @@
+name: I tried it with another tool or device
+description: Reports about T3 Code, other coding-agent tools, Android or Linux help everybody
+labels: [compatibility]
+body:
+  - type: input
+    id: tool
+    attributes: { label: Tool and version }
+    validations: { required: true }
+  - type: dropdown
+    id: result
+    attributes: { label: Result, options: [Works, Works with changes, Does not work] }
+    validations: { required: true }
+  - type: textarea
+    id: details
+    attributes: { label: Details, description: "Profile (orca or websocket), what you changed, what the tool needs. No domains, codes or secret addresses." }

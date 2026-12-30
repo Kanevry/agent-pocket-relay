@@ -17,7 +17,7 @@ import tempfile
 import time
 import urllib.parse
 
-from helper import HELLO, ROOT, Checks, FakeOrca, Peer, free_port, free_tunnel_port, listens, service, stop, wait_for
+from helper import HELLO, ROOT, Checks, FakeOrca, Peer, free_port, free_tunnel_port, listens, sealed, service, stop, wait_for
 
 SSHD, NGINX = "/usr/sbin/sshd", shutil.which("nginx") or "/usr/sbin/nginx"
 if not (os.path.exists(SSHD) and os.path.exists(NGINX)):
@@ -87,18 +87,30 @@ write(config, read(config).replace("AllowUsers relay-tunnel", f"AllowUsers {user
 
 # `ss` and `systemctl` do not exist everywhere. These stand-ins only know what the test needs.
 write(tmp + "/bin/ss", f"""#!/bin/sh
-exec {sys.executable} -c 'import re, subprocess
-out = subprocess.run(["lsof", "-nP", "-iTCP@127.0.0.1:20000-29999", "-sTCP:LISTEN", "-Fpn"], capture_output=True, text=True).stdout
+exec {sys.executable} -c 'import os, re, subprocess
+out = subprocess.run(["lsof", "-nP", "-iTCP@127.0.0.1:" + open("{tmp}/ports").read(), "-sTCP:LISTEN", "-Fpn"], capture_output=True, text=True).stdout
 for line in out.splitlines():
-    if line[0] == "p": pid = line[1:]
+    if line[0] == "p":
+        pid = line[1:]
+        # what systemd would have written for a process of relay-sshd.service
+        d = "{tmp}/proc/" + pid; os.makedirs(d, exist_ok=True); own = pid != open("{tmp}/foreign").read()
+        open(d + "/cgroup", "w").write("0::/system.slice/%s.service" % ("relay-sshd" if own else "ssh"))
     elif line[0] == "n": print("LISTEN 0 128", line[1:], "0.0.0.0:*", "users:((x,pid=%s,fd=1))" % pid)'
 """, 0o755)
+write(tmp + "/foreign", "")
+write(tmp + "/ports", "29999")  # only ports of this run: the enforcer must not touch anybody else's processes here
 write(tmp + "/bin/systemctl", "#!/bin/sh\nexit 0\n", 0o755)
+write(tmp + "/bin/journalctl", "#!/bin/sh\necho last message\n", 0o755)
+write(tmp + "/bin/orca-ide", f"""#!/bin/sh
+echo "$5" >> "{tmp}/pairings"
+echo '{{"url":"orca://pair?code=invented"}}'
+""", 0o755)
+write(tmp + "/bin/qrencode", f"#!/bin/sh\ncat > '{tmp}/qr'\n", 0o755)
 PATH = tmp + "/bin:" + os.environ["PATH"]
 
 
 def admin(*args):
-    return run(sys.executable, "-I", ROOT + "/server/gateway/relay-admin", *args, env={"DATA_DIR": data, "ETC_DIR": etc, "PATH": PATH})
+    return run(sys.executable, "-I", ROOT + "/server/gateway/relay-admin", *args, env={"DATA_DIR": data, "ETC_DIR": etc, "PROC_DIR": tmp + "/proc", "PATH": PATH})
 
 
 def client(*args, answers="", script=ROOT + "/client/linux/pocket-relay"):
@@ -166,15 +178,28 @@ try:
     result = client("on", f"--local-port={orca.port}", answers=f"WRONG\n{code}\n")
     ok("client: enrols with a one-time code, after one wrong one", "Not accepted: wrong or expired code" in result.stdout and "Tunnel started" in result.stdout or print(result))
     address, port = read(home + "/.config/pocket-relay/address").strip(), int(read(home + "/.config/pocket-relay/port"))
+    write(tmp + "/ports", str(port))
     ok("client: files are private", all(os.stat(f"{home}/.config/pocket-relay/{f}").st_mode & 0o77 == 0 for f in ("address", "id_ed25519", "port")))
     ok("phone before the tunnel is up: 503", phone(address).status == "503")
+
+    result = client("pair", answers="\n")
+    ok("client: pairing code shown, then replaced", result.returncode == 0 and read(tmp + "/qr") == "orca://pair?code=invented"
+       and read(tmp + "/pairings").split() == [address, "127.0.0.1"] and address not in result.stdout)
+    client("pair")
+    ok("client: also replaced if interrupted", read(tmp + "/pairings").split()[-1] == "127.0.0.1")
+    ok("client: status with the gateway up", "(reachable)" in client("status").stdout)
+
+    good_address = read(home + "/.config/pocket-relay/address")
+    write(home + "/.config/pocket-relay/address", good_address.replace(DOMAIN, "evil.example.org"), 0o600)
+    ok("client: a strange address does not reach Orca", client("pair", answers="\n").returncode != 0 and "evil" not in read(tmp + "/pairings"))
+    write(home + "/.config/pocket-relay/address", good_address, 0o600)
 
     # ---- The normal case
     good = tunnel()
     ok("tunnel comes up through the TLS port", wait_for(lambda: listens(port)) or print(good.stderr.read() if good.poll() else "", read(tmp + "/sshd.log")))
     p = phone(address)
     ok("phone reaches Orca", p.status == "101" and json.loads(p.ready[1])["type"] == "e2ee_ready")
-    big = os.urandom(300_000)
+    big = sealed(2, 300_000)
     p.send(2, big)
     ok("data arrives unchanged in both directions", p.receive() == (2, big))
     ok("Orca does not learn the secret path", orca.requests[-1][0] == "GET / HTTP/1.1")
@@ -227,6 +252,12 @@ try:
     # ---- Blocking and the enforcer
     good, p = tunnel(), None
     wait_for(lambda: listens(port))
+    session = re.search(r"pid=(\d+)", run(tmp + "/bin/ss").stdout)[1]
+    write(tmp + "/foreign", session)
+    ok("an SSH session that is not from relay-sshd is left alone", admin("block", str(port)).returncode != 0 and listens(port))
+    write(tmp + "/foreign", "")
+    admin("unblock", str(port))
+    wait_for(lambda: f'": {port}' in read(data + "/keys.json") and f": {port}" in read(data + "/routes.json"), 5)
     p, start = phone(address), time.time()
     result = admin("block", str(port))
     ok("block ends the tunnel", result.returncode == 0 and not listens(port) or print(result))
@@ -236,13 +267,29 @@ try:
     admin("unblock", str(port))
     wait_for(lambda: f'": {port}' in read(data + "/keys.json"), 5)
     enforcer = subprocess.Popen([sys.executable, "-I", ROOT + "/server/gateway/relay-admin", "enforce"], stdout=subprocess.DEVNULL,
-                                env={"DATA_DIR": data, "ETC_DIR": etc, "PATH": PATH})
+                                env={"DATA_DIR": data, "ETC_DIR": etc, "PROC_DIR": tmp + "/proc", "PATH": PATH})
     running.append(enforcer)
     good = tunnel()
     ok("after unblocking the tunnel is back and the enforcer leaves it alone", wait_for(lambda: listens(port)) and not time.sleep(4) and listens(port))
+    shutil.copytree(home, tmp + "/copy")
+    result = client("remove")
+    ok("client: remove signs off and leaves nothing", result.returncode == 0 and "does not answer" not in result.stdout and os.listdir(home + "/.config/pocket-relay") in ([], ["local-port"])
+       and wait_for(lambda: f'": {port}' not in read(data + "/keys.json"), 3))
+    ok("signed off: the enforcer ends the tunnel", wait_for(lambda: not listens(port), 8))
+    home = tmp + "/copy"
+    code = re.search(r"([A-Z2-7]{4}-){3}[A-Z2-7]{4}", admin("invite").stdout)[0]
+    client("on", "--renew", f"--local-port={orca.port}", answers=code + "\n")
+    port = int(read(home + "/.config/pocket-relay/port"))
+    write(tmp + "/ports", str(port))
+    good = tunnel()
+    ok("enrolled again, connected again", wait_for(lambda: listens(port)))
     stop(running[0])
     write(data + "/routes.json", "{broken")
     ok("enrolment dead, list broken: the enforcer ends the tunnel", wait_for(lambda: not listens(port), 8))
+    result = client("status")
+    ok("client: status with the gateway down still shows the tunnel", "not reachable" in result.stdout and "Tunnel:" in result.stdout and "last message" in result.stdout)
+    result = client("remove")
+    ok("client: remove works without the gateway", result.returncode == 0 and "does not answer" in result.stdout and not os.path.exists(home + "/.config/pocket-relay/id_ed25519"))
 finally:
     stop(*reversed(running))
 ok.finish()

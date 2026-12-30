@@ -4,13 +4,14 @@
 Runs behind nginx on 127.0.0.1. Logs counters only: never paths, addresses or content.
 
 PROFILE=orca       The first message must be a protocol v2 pairing hello; it is validated, re-serialised and only then
-                   forwarded. After that, text frames may only contain Base64, so readable JSON never follows the hello.
+                   forwarded. Every later message must look like an encrypted v2 message, so readable JSON never follows.
 PROFILE=websocket  WebSocket connections are passed on unchecked. The tool on the computer has to authenticate its users.
 
 ROUTES is JSON: {"valid_until": <unix time>, "routes": {"<sha256 of path>": <port>}}. It is read for every connection
 and every few seconds afterwards. A missing, broken or expired file means: no routes.
 """
 import asyncio
+import base64
 import collections
 import hashlib
 import json
@@ -49,7 +50,7 @@ def lookup(path):
     try:
         with open(ROUTES, encoding="utf-8") as f:
             data = json.load(f)
-        if not data["valid_until"] > time.time():
+        if not 0 < data["valid_until"] - time.time() <= 600:  # expired, or written before the clock was set back
             return None
         port = data["routes"].get(hashlib.sha256(path.encode()).hexdigest())
         if type(port) is not int or not 20000 <= port < 30000 or str(port) in os.listdir(BLOCKED):
@@ -77,7 +78,7 @@ async def read_frame_header(reader, masked):
 
 
 def check_hello(text):
-    """Validate the hello and serialise it again, so nothing hidden travels along."""
+    """Validate the hello and serialise it again, so duplicate keys are gone. Inside context, only transport is checked."""
     try:
         hello = json.loads(text)
     except (ValueError, RecursionError):
@@ -111,8 +112,18 @@ def client_text_frame(data):
     return b"\x81" + length + mask + unmask(data, mask)
 
 
+def is_sealed(start, opcode):
+    """Bytes 12 to 15 of an encrypted v2 message from a phone: version 2, direction 0, kind (0 text, 1 binary), 0."""
+    try:
+        data = base64.b64decode(start, validate=True) if opcode == 1 else start
+    except ValueError:
+        return False
+    return data[12:16] == bytes([2, 0, opcode - 1, 0])
+
+
 async def upstream(reader, writer, closed):
-    """Phone to computer. Text must be Base64; it is checked under the mask without copying the message."""
+    """Phone to computer. The start of each message is checked before any of it is passed on; text must be Base64 to the
+    end, which is checked under the mask without copying the message."""
     message = None
     while not closed.is_set():
         raw, fin, opcode, length, mask = await read_frame_header(reader, True)
@@ -121,8 +132,15 @@ async def upstream(reader, writer, closed):
                 raise Violation
             message = message or opcode
         allowed = [bytes({c ^ m for c in BASE64}) for m in mask] if opcode < 8 and message == 1 else None
-        writer.write(raw)
         pos = 0
+        if opcode in (1, 2):  # a message starts; the smallest sealed one has 82 bytes, 112 characters as Base64
+            if length < (112 if opcode == 1 else 82):
+                raise Violation
+            start = await reader.readexactly(24 if opcode == 1 else 16)
+            if not is_sealed(unmask(start, mask), opcode):
+                raise Violation
+            raw, pos = raw + start, len(start)
+        writer.write(raw)
         while pos < length:
             part = await reader.readexactly(min(CHUNK, length - pos))
             if allowed and any(part[(k - pos) % 4::4].translate(None, allowed[k]) for k in range(4)):

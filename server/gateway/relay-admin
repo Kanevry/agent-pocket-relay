@@ -3,8 +3,10 @@
 
   relay-admin list                    enrolled computers, their ports and what is connected
   relay-admin invite [PERSON]         one-time enrolment code, valid 10 minutes (AUTH_MODE=code)
-  relay-admin block PORT              cut a computer off now and keep it off (same as: relay-block PORT)
-  relay-admin unblock PORT            allow it again
+  relay-admin block PORT              cut a computer off now and keep it off (same as: relay-block PORT). Its person
+                                      cannot enrol or renew any computer either; others already enrolled stay connected
+  relay-admin unblock PORT            allow both again
+  relay-admin unblock PORT --person-only   the person may enrol again, this computer stays blocked
   relay-admin client-config           what a computer needs to know about this gateway
   relay-admin rotate-host-key [CA]    new SSH host key, signed by the host CA (path to its private key)
   relay-admin enforce                 used by relay-enforcer.service: ends tunnels that are no longer valid
@@ -27,6 +29,7 @@ DATA = os.environ.get("DATA_DIR", "/var/lib/relay")
 ETC = os.environ.get("ETC_DIR", "/etc/relay")
 BLOCKED = ETC + "/blocked"
 SSH = ETC + "/ssh"
+PROC = os.environ.get("PROC_DIR", "/proc")
 INTERVAL_S, INVITE_S, CERT_DAYS = 3, 600, 3650
 
 
@@ -51,12 +54,21 @@ def listeners():
     return found
 
 
+def is_tunnel(pid):
+    """Only sshd processes of relay-sshd.service. Your own SSH sessions may use ports in this range, too."""
+    try:
+        with open(f"{PROC}/{pid}/cgroup", encoding="utf-8") as f:
+            return "/relay-sshd.service" in f.read()
+    except OSError:
+        return False
+
+
 def end_tunnel(port, pids):
     """End the sshd session holding this port. Newer OpenSSH calls that process sshd-session."""
     ended = False
     for pid in pids:
         name = os.path.basename(run("ps", "-o", "comm=", "-p", str(pid)).stdout.split(":")[0].strip())
-        if name in ("sshd", "sshd-session"):
+        if name in ("sshd", "sshd-session") and is_tunnel(pid):
             try:
                 os.kill(pid, signal.SIGTERM)
                 ended = True
@@ -71,7 +83,7 @@ def valid_ports():
     try:
         with open(DATA + "/routes.json", encoding="utf-8") as f:
             data = json.load(f)
-        if not data["valid_until"] > time.time():
+        if not 0 < data["valid_until"] - time.time() <= 600:
             return set()
         return {p for p in data["routes"].values() if str(p) not in os.listdir(BLOCKED)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -105,7 +117,8 @@ def block(args):
     for _ in range(10):
         pids = listeners().get(port)
         if pids is None:
-            print(f"blocked: {port}. Open phone connections end within about 3 seconds.")
+            print(f"blocked: {port}. Open phone connections end within about 3 seconds.\n"
+                  "Its person cannot enrol again either, until: relay-admin unblock PORT [--person-only]")
             return
         end_tunnel(port, pids)
         time.sleep(0.5)
@@ -113,7 +126,14 @@ def block(args):
 
 
 def unblock(args):
-    port = port_argument(args)
+    port = port_argument([a for a in args if a != "--person-only"])
+    if "--person-only" in args:
+        if not os.path.exists(f"{BLOCKED}/{port}"):
+            fail(f"{port} was not blocked")
+        with open(f"{BLOCKED}/{port}", "w", encoding="utf-8") as f:
+            f.write("computer only\n")
+        print(f"The person may enrol again. The computer on port {port} stays blocked.")
+        return
     try:
         os.remove(f"{BLOCKED}/{port}")
     except FileNotFoundError:

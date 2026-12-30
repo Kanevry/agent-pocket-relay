@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/Kanevry/agent-pocket-relay/discussions
+    about: Ask here if you are not sure it is a bug.

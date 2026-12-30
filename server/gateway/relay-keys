@@ -15,7 +15,7 @@ try:
     key = f"{sys.argv[1]} {sys.argv[2]}"
     with open(KEYS, encoding="utf-8") as f:
         data = json.load(f)
-    port = data["keys"].get(key) if data["valid_until"] > time.time() else None
+    port = data["keys"].get(key) if 0 < data["valid_until"] - time.time() <= 600 else None
     if type(port) is int and 20000 <= port < 30000 and str(port) not in os.listdir(BLOCKED):
         print(f'restrict,port-forwarding,permitlisten="127.0.0.1:{port}" {key}')
 except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):

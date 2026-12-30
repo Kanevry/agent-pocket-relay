@@ -4,6 +4,8 @@
 
 **See and steer the coding agents on your own computer from your phone, through a small server you run yourself.**
 
+agent-pocket-relay is a self-hosted relay: a WebSocket gateway plus an outgoing SSH tunnel. With [Orca](https://github.com/stablyai/orca), it lets you follow agents such as Claude Code and Codex from the regular phone app while you are away from your desk.
+
 ![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue) ![Status: early](https://img.shields.io/badge/status-early-orange) ![Unofficial](https://img.shields.io/badge/unofficial-lightgrey)
 
 > Unofficial. Not affiliated with, endorsed or supported by Orca or its makers. "Orca" is used only to describe compatibility.

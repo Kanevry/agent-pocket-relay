@@ -10,7 +10,8 @@ import sys
 import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# POCKET_RELAY_SOURCE: run the tests against another copy, for example an older one that has to fail
+ROOT = os.environ.get("POCKET_RELAY_SOURCE") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GATEWAY = ROOT + "/server/gateway"
 
 
@@ -145,6 +146,12 @@ class Peer:
 HELLO = {"type": "e2ee_hello", "v": 2, "clientPublicKeyB64": base64.b64encode(bytes(32)).decode(),
          "clientNonceB64": base64.b64encode(bytes(32)).decode(), "capabilities": {"framing": [2], "payloadKinds": ["text", "binary"]},
          "context": {"protocol": "orca-mobile-e2ee", "initiator": "mobile", "responder": "desktop", "transport": "direct"}}
+
+
+def sealed(opcode, length=300, version=2, direction=0, kind=None):
+    """Looks like an encrypted v2 message from the phone: 12 bytes, version, direction, kind, 0, the rest random."""
+    data = os.urandom(12) + bytes([version, direction, opcode - 1 if kind is None else kind, 0]) + os.urandom(length - 16)
+    return base64.b64encode(data) if opcode == 1 else data
 
 
 class FakeOrca:

@@ -1,0 +1,18 @@
+name: Something does not work
+description: Installing, connecting or pairing fails
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Please remove domains, IP addresses, secret addresses, codes and names first. Found a security problem? Use the private way in SECURITY.md."
+  - type: textarea
+    id: what
+    attributes: { label: What did you do, what did you expect and what happened? }
+    validations: { required: true }
+  - type: textarea
+    id: checks
+    attributes: { label: Output of the checks, description: "`sudo ./install.sh --check` on the server, `./pocket-relay status` on the computer", render: text }
+  - type: input
+    id: versions
+    attributes: { label: Versions, placeholder: "agent-pocket-relay 0.1.0, Ubuntu 24.04, macOS 15, tool and phone app version" }
+    validations: { required: true }

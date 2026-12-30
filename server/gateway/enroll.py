@@ -8,6 +8,9 @@ AUTH_MODE=gitlab  The browser signs in to GitLab; the code appears there. Direct
                   required, checked at sign-in and again every CHECK_S seconds.
 AUTH_MODE=code    No identity provider. The operator creates a one-time code with `relay-admin invite`.
 
+People are stored together with where they come from. After a change of AUTH_MODE or GITLAB_URL, everybody has to enrol
+again. A port blocked by the operator also blocks its key and its person from enrolling.
+
 Writes routes.json (broker) and keys.json (sshd). Both carry an expiry of their own, so access ends even if this service
 hangs. Secret paths are stored as hashes, personal tokens not at all. Standard library only.
 """
@@ -15,6 +18,7 @@ import base64
 import hashlib
 import hmac
 import html
+import http.client
 import http.server
 import json
 import os
@@ -37,6 +41,8 @@ CHECK_S = int(os.environ.get("CHECK_S", 60))
 GRACE_S = int(os.environ.get("GRACE_S", 1800))
 VALID_S = int(os.environ.get("VALID_S", 30 * 86400))
 RETENTION_S = int(os.environ.get("RETENTION_S", 30 * 86400))
+REQUIRE_2FA = os.environ.get("REQUIRE_2FA", "no") == "yes"
+DENY_EXTERNAL = os.environ.get("DENY_EXTERNAL", "no") == "yes"
 PER_PERSON = int(os.environ.get("MACHINES_PER_PERSON", 5))
 WRITE_S = int(os.environ.get("WRITE_S", 15))
 LIST_VALID_S = int(os.environ.get("LIST_VALID_S", 180))
@@ -67,6 +73,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+NO_ANSWER = (OSError, ValueError, AttributeError, http.client.HTTPException)
 http_client = urllib.request.build_opener(NoRedirect)
 
 
@@ -80,6 +87,9 @@ class GitLab:
         with open(os.environ["GITLAB_TOKEN_FILE"], encoding="utf-8") as f:
             self.token = f.read().strip()
 
+    def owns(self, subject):
+        return subject.startswith(f"gitlab:{self.url}:")
+
     def get(self, path):
         request = urllib.request.Request(f"{self.url}/api/v4/groups/{urllib.parse.quote(self.group, safe='')}{path}",
                                          headers={"PRIVATE-TOKEN": self.token})
@@ -88,53 +98,87 @@ class GitLab:
 
     def check(self, subject):
         """True, False (certainly not a member) or None (no usable answer)."""
+        if not self.owns(subject):
+            return False
+        number = subject.rsplit(":", 1)[1]
         try:
-            m = self.get(f"/members/{int(subject)}")
-            return (str(m.get("id")) == subject and m.get("state") == "active"
+            m = self.get(f"/members/{int(number)}")
+            return (str(m.get("id")) == number and m.get("state") == "active"
                     and (m.get("expires_at") or "9999") > time.strftime("%Y-%m-%d"))
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 return None
-        except (OSError, ValueError, AttributeError):
+        except NO_ANSWER:
             return None
         try:  # 404 also happens when the group moved or the token lost access. Only a readable group makes it a "no".
             self.get("")
             return False
-        except (OSError, ValueError):
+        except NO_ANSWER:
             return None
 
     def login_url(self, r):
         challenge = base64.urlsafe_b64encode(hashlib.sha256(r["verifier"].encode()).digest()).decode().rstrip("=")
         return self.url + "/oauth/authorize?" + urllib.parse.urlencode({
             "client_id": self.client, "redirect_uri": ORIGIN + "/a/callback", "response_type": "code",
-            "scope": "openid", "state": r["state"], "nonce": r["nonce"], "code_challenge_method": "S256",
+            "scope": "openid read_user" if REQUIRE_2FA or DENY_EXTERNAL else "openid", "state": r["state"], "nonce": r["nonce"], "code_challenge_method": "S256",
             "code_challenge": challenge})
 
     def person(self, code, r):
-        """Exchange the code. Returns (subject, name, is direct member according to the token)."""
+        """Exchange the code. Returns (subject, name, reason to refuse or None)."""
         body = urllib.parse.urlencode({"grant_type": "authorization_code", "client_id": self.client, "code": code,
                                        "redirect_uri": ORIGIN + "/a/callback", "code_verifier": r["verifier"]}).encode()
         with http_client.open(urllib.request.Request(self.url + "/oauth/token", body), timeout=15) as answer:
-            token = json.load(answer)["id_token"]
+            tokens = json.load(answer)
+        token = tokens["id_token"]
         # Fetched straight from GitLab over TLS, so these checks suffice (OpenID Connect Core, "ID Token Validation", item 6).
         part = token.split(".")[1]
         c = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
         if (c["iss"].rstrip("/") != self.url or c["aud"] != self.client or c["exp"] < time.time()
                 or not hmac.compare_digest(str(c.get("nonce")), r["nonce"])):
             raise ValueError("claims")
-        subject = str(int(c["sub"]))
-        return subject, str(c.get("preferred_username") or subject), self.group in (c.get("groups_direct") or [])
+        number = int(c["sub"])
+        subject, refusal = f"gitlab:{self.url}:{number}", None
+        if REQUIRE_2FA or DENY_EXTERNAL:
+            refusal = self.account_problem(tokens["access_token"], number)
+        if self.group not in (c.get("groups_direct") or []) or self.check(subject) is not True:
+            refusal = "Your account is not enabled for this relay. Please ask its operator."
+        return subject, str(c.get("preferred_username") or number), refusal
+
+    def account_problem(self, token, number):
+        """Look at the account itself, once, with the person's own token. Whatever is missing counts as a refusal."""
+        try:
+            request = urllib.request.Request(self.url + "/api/v4/user", headers={"Authorization": "Bearer " + token})
+            with http_client.open(request, timeout=10) as r:
+                user = json.load(r)
+            if user.get("id") != number or user.get("state") != "active":
+                return "Your account is not active."
+            if REQUIRE_2FA and user.get("two_factor_enabled") is not True:
+                return "Please switch on two-factor authentication in GitLab first."
+            if DENY_EXTERNAL and user.get("external") is not False:
+                return "External accounts are not allowed here."
+            return None
+        except NO_ANSWER:
+            return "GitLab did not answer the question about your account. Please try again."
+        finally:
+            try:
+                body = urllib.parse.urlencode({"client_id": self.client, "token": token}).encode()
+                http_client.open(urllib.request.Request(self.url + "/oauth/revoke", body), timeout=10).close()
+            except NO_ANSWER as e:
+                log(f"personal token could not be revoked, it runs out by itself: {type(e).__name__}")
 
 
 class Code:
     """No identity provider: whoever holds a fresh one-time code may enrol. There is nobody to ask later on."""
 
+    def owns(self, subject):
+        return subject.startswith("code:")
+
     def check(self, subject):
-        return True
+        return self.owns(subject)
 
 
 provider = {"gitlab": GitLab, "code": Code}[MODE]()
-confirmed = {}  # subject -> time of the last good answer, in memory only
+confirmed = {}  # subject -> monotonic time of the last good answer, in memory only
 
 
 def blocked_ports():
@@ -145,13 +189,31 @@ def blocked_ports():
         return None
 
 
+def person_blocked(subject, key):
+    """Did the operator block this key, or this person on any computer? In doubt: yes. Call with the lock held."""
+    ports = blocked_ports()
+    if ports is None:
+        return True
+    for m in db.execute("SELECT id, key FROM machines WHERE subject=? OR key=?", (subject, key)):
+        if str(port_of(m["id"])) in ports:
+            if m["key"] == key:
+                return True
+            try:
+                with open(f"{BLOCKED}/{port_of(m['id'])}", encoding="utf-8") as f:
+                    if f.read().strip() != "computer only":
+                        return True
+            except (OSError, ValueError):
+                return True
+    return False
+
+
 def write_lists():
     """Write only what is valid right now. After a restart that is nothing until the provider has answered."""
     with lock:
         now, routes, keys, blocked = time.time(), {}, {}, blocked_ports()
         for m in db.execute("SELECT * FROM machines WHERE blocked IS NULL AND until>?", (now,)):
             port = port_of(m["id"])
-            if blocked is not None and str(port) not in blocked and now - confirmed.get(m["subject"], 0) < GRACE_S:
+            if blocked is not None and str(port) not in blocked and time.monotonic() - confirmed.get(m["subject"], -GRACE_S) < GRACE_S:
                 routes[m["route"]] = keys[m["key"]] = port
         for name, content in (("routes", routes), ("keys", keys)):
             path = f"{DATA}/{name}.json"
@@ -165,15 +227,18 @@ def check_people():
     with lock:
         subjects = [r[0] for r in db.execute("SELECT DISTINCT subject FROM machines WHERE blocked IS NULL")]
     for subject in subjects:
+        asked = time.monotonic()
         answer = provider.check(subject)
         if answer:
-            confirmed[subject] = time.time()
+            confirmed[subject] = asked
         elif answer is False:
             with lock:
                 n = db.execute("UPDATE machines SET blocked='not a member' WHERE subject=? AND blocked IS NULL",
                                (subject,)).rowcount
                 db.commit()
                 confirmed.pop(subject, None)
+                for k in [k for k, r in requests.items() if r.get("subject") == subject]:
+                    del requests[k]  # open codes of this person
                 write_lists()
             log(f"blocked {n} computer(s): person is no longer a member")
         else:
@@ -186,7 +251,10 @@ def clean_up():
         for k in [k for k, r in requests.items() if r["until"] < now]:
             del requests[k]
         db.execute("DELETE FROM invites WHERE until<?", (now,))
-        db.execute("DELETE FROM machines WHERE until<?", (now - RETENTION_S,))
+        blocked = blocked_ports()  # blocked entries stay, they are what keeps key and person out
+        if blocked is not None:
+            old = [r[0] for r in db.execute("SELECT id FROM machines WHERE until<?", (now - RETENTION_S,))]
+            db.executemany("DELETE FROM machines WHERE id=?", [(i,) for i in old if str(port_of(i)) not in blocked])
         db.commit()
 
 
@@ -248,12 +316,15 @@ def finish(d):
             raise Refused(429, "too many attempts")
         subject, person = redeem(r, str(d["code"]))
         del requests[request_id]
+    asked, answer = time.monotonic(), provider.check(subject)  # the sign-in may be minutes old. Without the lock: may be slow
+    if answer is not True:
+        raise Refused(*((503, "GitLab does not answer, please start again") if answer is None else (403, "no longer a member")))
+    with lock:
         now = int(time.time())
         old = db.execute("SELECT * FROM machines WHERE key=?", (r["key"],)).fetchone()
         if old and old["subject"] != subject:
             raise Refused(403, "this key belongs to somebody else")
-        blocked = blocked_ports()
-        if blocked is None or (old and str(port_of(old["id"])) in blocked):
+        if person_blocked(subject, r["key"]):
             raise Refused(403, "blocked by the operator")
         others = db.execute("SELECT count(*) FROM machines WHERE subject=? AND key!=? AND blocked IS NULL AND until>?",
                             (subject, r["key"], now)).fetchone()[0]
@@ -270,7 +341,7 @@ def finish(d):
             db.rollback()
             raise Refused(503, "no free port left")
         db.commit()
-        confirmed[subject] = time.time()
+        confirmed[subject] = asked
         write_lists()
     log(f"computer on port {port} enrolled")
     return {"port": port, "address": None if keep else ORIGIN.replace("https:", "wss:") + path, "hours": VALID_S // 3600}
@@ -280,6 +351,10 @@ def leave(d):
     """The computer gives up its own enrolment. It proves itself with the secret path, which only it knows."""
     path = urllib.parse.urlsplit(str(d["address"])).path
     with lock:
+        m = db.execute("SELECT id FROM machines WHERE key=?", (str(d["key"]),)).fetchone()
+        blocked = blocked_ports()
+        if blocked is None or (m and str(port_of(m["id"])) in blocked):
+            raise Refused(403, "blocked by the operator")
         n = db.execute("DELETE FROM machines WHERE route=? AND key=?", (sha(path), str(d["key"]))).rowcount
         db.commit()
         write_lists()
@@ -311,8 +386,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def page(self, text, status=200):
-        self.send(status, PAGE % text)
+    def page(self, text, status=200, **headers):
+        self.send(status, PAGE % text, **headers)
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
@@ -337,43 +412,52 @@ class Handler(http.server.BaseHTTPRequestHandler):
             r = requests.get(request_id)
             if not r or r["until"] < time.time() or r["stage"] != "new":
                 return self.page("<p>This enrolment has expired. Please start again on your computer.</p>", 404)
+            cookie = self.cookie()  # set by the warning below. A link that skips it ends up there
+            go = bool(go and cookie and r.get("cookie") and hmac.compare_digest(sha(cookie), r["cookie"]))
+            cookie = secrets.token_urlsafe(32)
+            r["cookie"] = sha(cookie)
             if go:
-                cookie = secrets.token_urlsafe(32)
                 r.update(state=secrets.token_urlsafe(32), nonce=secrets.token_urlsafe(32),
-                         verifier=secrets.token_urlsafe(48), cookie=sha(cookie))
+                         verifier=secrets.token_urlsafe(48))
                 location = provider.login_url(r)
+        set_cookie = f"__Host-v={cookie}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={REQUEST_S}"
         if go:
-            return self.send(303, "", Location=location, Set_Cookie=f"__Host-v={cookie}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={REQUEST_S}")
+            return self.send(303, "", Location=location, Set_Cookie=set_cookie)
         self.page(f"<p>The computer <b>{html.escape(r['name'])}</b> wants to connect to your account.</p>"
                   "<p>Did you just start this yourself on that computer? If not, close this page.</p>"
-                  f"<p><a class=k href='/a/k/{request_id}/continue'>Yes, sign in with GitLab</a></p>")
+                  f"<p><a class=k href='/a/k/{request_id}/continue'>Yes, sign in with GitLab</a></p>", Set_Cookie=set_cookie)
+
+    def cookie(self):
+        m = re.search(r"(?:^|;\s*)__Host-v=([\w-]{43})", self.headers.get("Cookie", ""))
+        return m and m[1]
 
     def callback(self, q):
-        cookie = re.search(r"(?:^|;\s*)__Host-v=([\w-]{43})", self.headers.get("Cookie", ""))
+        cookie = self.cookie()
         with lock:
             r = next((x for x in requests.values()
                       if x.get("state") and hmac.compare_digest(x["state"].encode(), q.get("state", "").encode())), None)
             good = (r and r["stage"] == "new" and r["until"] > time.time() and cookie
-                    and hmac.compare_digest(sha(cookie[1]), r["cookie"]))
+                    and hmac.compare_digest(sha(cookie), r["cookie"]))
             if good:
                 r["stage"] = "checking"
         if not good or "code" not in q:
             return self.page("<p>This sign-in expired or was cancelled. Please start again on your computer.</p>", 400)
         try:
-            subject, person, direct = provider.person(q["code"], r)
+            subject, person, refusal = provider.person(q["code"], r)
         except Exception as e:
             r["stage"] = "failed"
             log(f"sign-in failed: {type(e).__name__}")
             return self.page("<p>Signing in with GitLab did not work. Please start again on your computer.</p>", 502)
-        if not direct or provider.check(subject) is not True:
+        if refusal:
             r["stage"] = "failed"
-            log("refused: not a direct member of the group")
-            return self.page("<p>Your account is not enabled for this relay. Please ask its operator.</p>", 403)
+            log(f"sign-in refused: {refusal}")
+            return self.page(f"<p>{refusal}</p>", 403)
         code = f"{secrets.randbelow(10**8):08d}"
         with lock:
             r.update(subject=subject, person=person, code=code, stage="waiting")
         self.page(f"<p>Signed in. Type this code on <b>{html.escape(r['name'])}</b>:</p>"
-                  f"<p><b class=c>{code[:4]} {code[4:]}</b></p><p>Never pass it on. You can close this page afterwards.</p>")
+                  f"<p><b class=c>{code[:4]} {code[4:]}</b></p><p><b>Only if you started this yourself, on that computer.</b> "
+                  "Did somebody send you the link, or ask for this code? Then close this page and tell nobody the code.</p>")
 
     def do_POST(self):
         action = {"/a/new": new_request, "/a/finish": finish, "/a/leave": leave}.get(self.path)
