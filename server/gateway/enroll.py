@@ -29,6 +29,7 @@ import urllib.request
 
 ORIGIN = os.environ["ORIGIN"]
 MODE = os.environ["AUTH_MODE"]
+PROFILE = os.environ.get("PROFILE", "orca")
 DATA = os.environ.get("DATA_DIR", "/var/lib/relay")
 BLOCKED = os.environ.get("BLOCKED_DIR", "/etc/relay/blocked")
 CA_FILE = os.environ.get("HOST_CA_FILE", "/etc/relay/ssh/host_ca.pub")
@@ -323,7 +324,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     ca = " ".join(f.read().split()[:2])
             except OSError:
                 return self.send(503, "host CA missing", "text/plain")
-            return self.send(200, f"GATEWAY={urllib.parse.urlsplit(ORIGIN).hostname}\nHOST_CA={ca}\n", "text/plain")
+            return self.send(200, f"GATEWAY={urllib.parse.urlsplit(ORIGIN).hostname}\nHOST_CA={ca}\nPROFILE={PROFILE}\n", "text/plain")
         if MODE == "gitlab":
             if m := re.fullmatch(r"/a/k/([\w-]{22})(/continue)?", url.path):
                 return self.confirm(m[1], bool(m[2]))
@@ -393,6 +394,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 if __name__ == "__main__":
     write_lists()
     threading.Thread(target=forever, args=(CHECK_S, check_people, clean_up), daemon=True).start()
+    # A thread of its own: asking about many people can take longer than a list is valid if GitLab is slow.
     threading.Thread(target=forever, args=(WRITE_S, write_lists), daemon=True).start()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("ENROLL_PORT", 7100))), Handler)
     server.serve_forever()

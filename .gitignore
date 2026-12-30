@@ -1,0 +1,4 @@
+__pycache__/
+config.env
+/build/
+.DS_Store

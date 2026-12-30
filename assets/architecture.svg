@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-labelledby="t d">
+<title id="t">How agent-pocket-relay connects a phone to your computer</title>
+<desc id="d">The phone opens a secure WebSocket to a secret address on your server. Your computer opens an SSH tunnel to the same server, outbound only. The server checks who may connect and joins the two.</desc>
+<style>text{font-family:ui-sans-serif,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#fbf6ec}.h{font-size:28px;font-weight:700}.s{font-size:23px;fill:#c3cde0}.o{font-size:23px;fill:#f2a65a;font-weight:600}</style>
+<rect width="960" height="500" rx="20" fill="#141d30"/>
+<g text-anchor="middle">
+<!-- phone -->
+<rect x="85" y="120" width="90" height="160" rx="16" fill="none" stroke="#fbf6ec" stroke-width="5"/><path d="M116 136h28" stroke="#fbf6ec" stroke-width="5" stroke-linecap="round"/>
+<path d="M108 178h44M108 200h28" stroke="#f2a65a" stroke-width="5" stroke-linecap="round"/>
+<text class="h" x="130" y="336">Your phone</text>
+<text class="s" x="130" y="370">the tool's own app</text>
+<!-- server -->
+<rect x="336" y="64" width="288" height="272" rx="22" fill="#345488" stroke="#f2a65a" stroke-width="4" stroke-dasharray="13 8" stroke-linecap="round"/>
+<text class="h" x="480" y="110">Your server</text>
+</g>
+<g stroke="#f2a65a" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M364 152l7 7 12-14M364 238l7 7 12-14M364 294l7 7 12-14"/></g>
+<text class="s" x="398" y="160" style="fill:#fbf6ec">sign-in by GitLab</text><text class="s" x="398" y="190" style="fill:#fbf6ec">or one-time code</text>
+<text class="s" x="398" y="246" style="fill:#fbf6ec">secret address</text>
+<text class="s" x="398" y="302" style="fill:#fbf6ec">block in seconds</text>
+<g text-anchor="middle">
+<!-- computer -->
+<rect x="764" y="150" width="136" height="96" rx="10" fill="none" stroke="#fbf6ec" stroke-width="5"/><path d="M744 260h176" stroke="#fbf6ec" stroke-width="8" stroke-linecap="round"/>
+<path d="M790 180l16 14-16 14M818 210h28" fill="none" stroke="#f2a65a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="h" x="832" y="336">Your computer</text>
+<text class="s" x="832" y="370">agents, code, keys</text>
+<!-- arrows -->
+<g fill="none" stroke="#f2a65a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M196 206H318M306 194l12 12-12 12M730 206H642M654 194l-12 12 12 12"/></g>
+<text class="o" x="256" y="186">WSS</text>
+<text class="o" x="686" y="186">SSH</text>
+<path d="M56 408H904" stroke="#345488" stroke-width="3"/>
+<text class="s" x="480" y="456" style="fill:#fbf6ec">Both sides dial out to your server. No open port on your computer.</text>
+</g></svg>

@@ -27,4 +27,4 @@ LoginGraceTime 15
 MaxStartups 100:30:300
 ClientAliveInterval 30
 ClientAliveCountMax 3
-LogLevel ERROR
+LogLevel INFO

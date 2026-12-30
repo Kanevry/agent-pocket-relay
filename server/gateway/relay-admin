@@ -55,7 +55,7 @@ def end_tunnel(port, pids):
     """End the sshd session holding this port. Newer OpenSSH calls that process sshd-session."""
     ended = False
     for pid in pids:
-        name = os.path.basename(run("ps", "-o", "comm=", "-p", str(pid)).stdout.strip().rstrip(":"))
+        name = os.path.basename(run("ps", "-o", "comm=", "-p", str(pid)).stdout.split(":")[0].strip())
         if name in ("sshd", "sshd-session"):
             try:
                 os.kill(pid, signal.SIGTERM)

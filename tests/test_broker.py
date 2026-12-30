@@ -1,0 +1,151 @@
+"""Broker against a fake Orca and a fake WebSocket tool: path, protocol version, limits, blocking, and what happens when the route list is unusable."""
+import hashlib
+import json
+import os
+import tempfile
+import time
+
+from helper import HELLO, Checks, FakeOrca, Peer, free_port, free_tunnel_port, listens, service, stop, wait_for
+
+ok, tmp = Checks(), tempfile.mkdtemp()
+orca = FakeOrca(free_tunnel_port())  # stands where the end of the tunnel would be
+ROUTES, BLOCKED, PATH = tmp + "/routes.json", tmp + "/blocked", "/r/" + "a" * 43
+os.mkdir(BLOCKED)
+
+
+def routes(valid=60, content=None):
+    with open(ROUTES + ".new", "w") as f:
+        f.write(content if content is not None else json.dumps(
+            {"valid_until": time.time() + valid, "routes": {hashlib.sha256(PATH.encode()).hexdigest(): orca.port}}))
+    os.replace(ROUTES + ".new", ROUTES)
+
+
+routes()
+port = free_port()
+settings = dict(BROKER_PORT=port, ROUTES_FILE=ROUTES, BLOCKED_DIR=BLOCKED, PHONES_PER_MACHINE=3)
+broker = service("broker.py", HELLO_EXTRA_FIELDS="reviewed", **settings)
+
+
+def hello(message, path=PATH):
+    """First answer to a first message: 'ready', 'closed <code> <reason>' or the HTTP status."""
+    p = Peer.connect(port, path)
+    if p.status != "101":
+        p.close()
+        return p.status
+    p.send(2 if isinstance(message, bytes) else 1, message)
+    answer = p.receive()
+    p.close()
+    if not answer:
+        return "ended"
+    return "ready" if answer[0] == 1 else f"closed {int.from_bytes(answer[1][:2], 'big')} {answer[1][2:].decode()}"
+
+
+def session():
+    p = Peer.connect(port, PATH)
+    p.send(1, json.dumps(HELLO))
+    assert p.status == "101" and p.receive()[0] == 1
+    return p
+
+
+try:
+    assert wait_for(lambda: listens(port))
+    ok("current protocol passes", hello(json.dumps(HELLO)) == "ready")
+    ok("secret path and compression are not passed on", orca.requests[-1][0] == "GET / HTTP/1.1" and not any("deflate" in h for h in orca.requests[-1]))
+    ok("unknown path: 404", hello("", "/r/" + "b" * 43) == "404")
+    ok("root path: 404", hello("", "/") == "404")
+    old = {k: v for k, v in HELLO.items() if k != "v"}
+    ok("old protocol: closed, says to update the app", hello(json.dumps(old)) == "closed 4001 Please update the Orca app")
+    ok("version as text is not version 2", hello(json.dumps({**HELLO, "v": "2"})).startswith("closed 4001"))
+    ok("newer protocol: says to update the gateway", "update the gateway" in hello(json.dumps({**HELLO, "v": 3})))
+    ok("unknown field: says to update the gateway", "update the gateway" in hello(json.dumps({**HELLO, "shiny": 1})))
+    ok("field allowed in the configuration passes", hello(json.dumps({**HELLO, "reviewed": 1})) == "ready")
+    for what, message in {"missing field": json.dumps({k: v for k, v in HELLO.items() if k != "context"}),
+                          "other transport": json.dumps({**HELLO, "context": {**HELLO["context"], "transport": "relay"}}),
+                          "binary hello": json.dumps(HELLO).encode(), "no JSON": "hello", "list instead of object": "[]",
+                          "deeply nested": "[" * 4000, "hello over 4 KB": json.dumps({**HELLO, "clientNonceB64": "A" * 5000})}.items():
+        ok(f"{what}: refused", hello(message).startswith("closed 4001"))
+    hello(json.dumps(HELLO).replace('"v": 2', '"v": 1, "v": 2'))
+    ok("hello is serialised again, hidden duplicates are gone", orca.hellos[-1].count(b'"v"') == 1)
+
+    p = session()
+    for what, opcode, data in (("binary", 2, os.urandom(300)), ("Base64 text", 1, b"QUJD" * 50), ("large binary", 2, os.urandom(200_000))):
+        p.send(opcode, data)
+        ok(f"{what} passes unchanged", p.receive() == (opcode, data))
+    p.send(1, b"QUJD", fin=False)
+    p.send(0, b"{}")
+    ok("readable text after the hello ends the connection, also in fragments", p.receive() in (None, (1, b"QUJD")) and p.receive() is None)
+    p = session()
+    p.send(1, json.dumps(HELLO))
+    ok("a second hello ends the connection", p.receive() is None)
+
+    open_ones = [session() for _ in range(3)]
+    ok("connection limit per computer", hello(json.dumps(HELLO)) == "404")
+    for p in open_ones:
+        p.close()
+    ok("limit is released again", wait_for(lambda: hello(json.dumps(HELLO)) == "ready", 5))
+
+    def cut(change):
+        """Seconds until an open connection ends after a change, or None."""
+        p, start = session(), time.time()
+        change()
+        ended = p.receive() is None
+        p.close()
+        return time.time() - start if ended else None
+
+    def recover():
+        routes()
+        return hello(json.dumps(HELLO)) == "ready"
+
+    marker = f"{BLOCKED}/{orca.port}"
+    seconds = cut(lambda: open(marker, "w").close())
+    ok(f"block marker cuts an open connection ({seconds and round(seconds, 1)} s)", seconds is not None and seconds < 5)
+    ok("blocked: 404", hello("") == "404")
+    routes(content="{broken")
+    ok("blocked and broken list: 404", hello("") == "404")
+    os.remove(marker)
+    ok("broken list: 404", hello("") == "404")
+    ok("intact list again: works", recover())
+    ok("list becomes broken: open connection is cut", cut(lambda: routes(content="{broken")) is not None)
+    recover()
+    ok("list expires: open connection is cut", cut(lambda: routes(valid=1)) is not None)
+    ok("expired list: 404", hello("") == "404")
+    recover()
+    ok("list disappears: open connection is cut", cut(lambda: os.remove(ROUTES)) is not None)
+    ok("no list: 404", hello("") == "404")
+    recover()
+    os.rmdir(BLOCKED)
+    ok("directory of block markers missing: nothing is valid", hello("") == "404")
+    os.mkdir(BLOCKED)
+    orca.server.close()
+    ok("computer not connected: 503", wait_for(lambda: hello("") == "503", 3))
+
+    # Same gateway, profile websocket: content is not checked, everything else stays.
+    log = broker
+    stop(broker)
+    orca = FakeOrca(orca.port)
+    broker = service("broker.py", PROFILE="websocket", **settings)
+    assert wait_for(lambda: listens(port))
+    p = Peer.connect(port, PATH)
+    p.send(1, '{"any": "message"}')
+    ok("websocket: any first message passes", p.status == "101" and p.receive()[0] == 1 and orca.hellos == [b'{"any": "message"}'])
+    p.send(1, "plain text")
+    ok("websocket: plain text passes in both directions", p.receive() == (1, b"plain text"))
+    ok("websocket: the tool sees neither the path nor a changed request", orca.requests[-1][0] == "GET / HTTP/1.1" and any("deflate" in h for h in orca.requests[-1]))
+    open(marker, "w").close()
+    ok("websocket: block cuts the open connection", p.receive() is None)
+    ok("websocket: blocked: 404", hello("") == "404")
+    os.remove(marker)
+    ok("websocket: unknown path: 404", hello("", "/r/" + "b" * 43) == "404")
+    held = [Peer.connect(port, PATH) for _ in range(3)]
+    ok("websocket: connection limit per computer", hello("") == "404")
+    for p in held:
+        p.close()
+    routes(content="{broken")
+    ok("websocket: broken list: 404", hello("") == "404")
+finally:
+    stop(broker)
+broker = log
+output = broker.stdout.read()
+ok("the log names the unknown field", "unknown fields: shiny" in output)
+ok("the log contains no path", PATH[3:] not in output)
+ok.finish()

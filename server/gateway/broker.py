@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Broker: maps a secret path to one computer and admits only the current pairing protocol.
+"""Broker: maps a secret path to one computer and checks what the phone sends there.
 
-Runs behind nginx on 127.0.0.1. The first message from the phone must be a protocol v2 hello; it is validated,
-re-serialised and only then forwarded. After that, text frames may only contain Base64, so readable JSON can never
-follow the hello. Logs counters only: never paths, addresses or content.
+Runs behind nginx on 127.0.0.1. Logs counters only: never paths, addresses or content.
+
+PROFILE=orca       The first message must be a protocol v2 pairing hello; it is validated, re-serialised and only then
+                   forwarded. After that, text frames may only contain Base64, so readable JSON never follows the hello.
+PROFILE=websocket  WebSocket connections are passed on unchecked. The tool on the computer has to authenticate its users.
 
 ROUTES is JSON: {"valid_until": <unix time>, "routes": {"<sha256 of path>": <port>}}. It is read for every connection
 and every few seconds afterwards. A missing, broken or expired file means: no routes.
@@ -20,6 +22,7 @@ import time
 PORT = int(os.environ.get("BROKER_PORT", 7000))
 ROUTES = os.environ.get("ROUTES_FILE", "/var/lib/relay/routes.json")
 BLOCKED = os.environ.get("BLOCKED_DIR", "/etc/relay/blocked")
+PROFILE = os.environ.get("PROFILE", "orca")
 PER_MACHINE = int(os.environ.get("PHONES_PER_MACHINE", 10))
 EXTRA_FIELDS = set(os.environ.get("HELLO_EXTRA_FIELDS", "").replace(",", " ").split())
 
@@ -153,6 +156,13 @@ async def downstream(reader, writer, closed):
             return
 
 
+async def pump(reader, writer):
+    """Profile websocket: pass everything on, look at nothing."""
+    while data := await reader.read(CHUNK):
+        writer.write(data)
+        await writer.drain()
+
+
 async def watch(path, port):
     """Ends as soon as the route is gone. This is what cuts connections that are already open."""
     while lookup(path) == port:
@@ -172,8 +182,8 @@ async def close(writer, code, reason):
 
 
 async def relay(path, port, reader, writer, up_reader, up_writer, headers):
-    # The secret path is not passed on. No compression, otherwise the hello could not be read.
-    keep = [h for h in headers if not h.lower().startswith("sec-websocket-extensions:")]
+    # The secret path is not passed on. Orca: no compression, otherwise the hello could not be read.
+    keep = [h for h in headers if PROFILE != "orca" or not h.lower().startswith("sec-websocket-extensions:")]
     up_writer.write(("\r\n".join(["GET / HTTP/1.1"] + keep) + "\r\n\r\n").encode("latin-1"))
     await up_writer.drain()
     answer = await asyncio.wait_for(up_reader.readuntil(b"\r\n\r\n"), HELLO_TIMEOUT)
@@ -182,22 +192,15 @@ async def relay(path, port, reader, writer, up_reader, up_writer, headers):
     if not answer.startswith(b"HTTP/1.1 101"):
         counters["refused by computer"] += 1
         return
-    try:
-        async with asyncio.timeout(HELLO_TIMEOUT):
-            _, fin, opcode, length, mask = await read_frame_header(reader, True)
-            if opcode != 1 or not fin or length > HELLO_MAX:
-                raise HelloRejected("no hello", "Expected an Orca pairing hello")
-            hello = check_hello(unmask(await reader.readexactly(length), mask))
-    except HelloRejected as e:
-        counters[e.args[0]] += 1
-        await close(writer, 4001, e.args[1])
+    if PROFILE == "orca" and not await pass_hello(reader, writer, up_writer):
         return
-    up_writer.write(client_text_frame(hello))
-    await up_writer.drain()
     counters["connected"] += 1
     closed = asyncio.Event()
-    tasks = [asyncio.create_task(t) for t in (upstream(reader, up_writer, closed),
-                                             downstream(up_reader, writer, closed), watch(path, port))]
+    if PROFILE == "orca":
+        directions = upstream(reader, up_writer, closed), downstream(up_reader, writer, closed)
+    else:
+        directions = pump(reader, up_writer), pump(up_reader, writer)
+    tasks = [asyncio.create_task(t) for t in (*directions, watch(path, port))]
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -207,6 +210,23 @@ async def relay(path, port, reader, writer, up_reader, up_writer, headers):
         results = await asyncio.gather(*tasks, return_exceptions=True)
     if any(isinstance(r, Violation) for r in results):
         counters["cut: forbidden message"] += 1
+
+
+async def pass_hello(reader, writer, up_writer):
+    """Admit the first message or close the connection with a reason. Returns whether it was admitted."""
+    try:
+        async with asyncio.timeout(HELLO_TIMEOUT):
+            _, fin, opcode, length, mask = await read_frame_header(reader, True)
+            if opcode != 1 or not fin or length > HELLO_MAX:
+                raise HelloRejected("no hello", "Expected an Orca pairing hello")
+            hello = check_hello(unmask(await reader.readexactly(length), mask))
+    except HelloRejected as e:
+        counters[e.args[0]] += 1
+        await close(writer, 4001, e.args[1])
+        return False
+    up_writer.write(client_text_frame(hello))
+    await up_writer.drain()
+    return True
 
 
 async def serve(reader, writer):
@@ -258,4 +278,6 @@ async def main():
 
 
 if __name__ == "__main__":
+    if PROFILE not in ("orca", "websocket"):
+        raise SystemExit("PROFILE must be orca or websocket")
     asyncio.run(main())

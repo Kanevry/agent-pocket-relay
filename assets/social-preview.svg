@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" width="1280" height="640" role="img" aria-labelledby="t d">
+<title id="t">agent-pocket-relay: your agents, in your pocket</title>
+<desc id="d">A phone in a denim pocket shows a coding agent asking a question. One orange thread runs from a computer through a copper rivet, your server, to the pocket.</desc>
+<style>text{font-family:ui-sans-serif,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<rect width="960" height="480" fill="#141d30"/>
+<text class="m" x="56" y="76" font-size="24" fill="#f2a65a">agent-pocket-relay</text>
+<text x="53" y="160" font-size="66" font-weight="750" letter-spacing="-1.5" fill="#fbf6ec">Your agents,</text>
+<text x="53" y="232" font-size="66" font-weight="750" letter-spacing="-1.5" fill="#fbf6ec">in your pocket.</text>
+<text x="56" y="288" font-size="27" fill="#c3cde0">Watch and steer the coding agents</text>
+<text x="56" y="322" font-size="27" fill="#c3cde0">on your computer, via your own server.</text>
+<!-- phone -->
+<g transform="rotate(5 760 250)">
+<rect x="640" y="34" width="232" height="420" rx="34" fill="#05080f" stroke="#5b6d90" stroke-width="3"/>
+<rect x="652" y="46" width="208" height="400" rx="24" fill="#fbf6ec"/>
+<rect x="722" y="56" width="68" height="14" rx="7" fill="#05080f"/>
+<text x="670" y="112" font-size="23" font-weight="700" fill="#141d30">All tests pass.</text>
+<text x="670" y="142" font-size="23" fill="#141d30">Open the PR?</text>
+<rect x="670" y="164" width="172" height="46" rx="14" fill="#c65f1a"/>
+<text x="756" y="195" font-size="23" font-weight="700" fill="#fff" text-anchor="middle">Go ahead</text>
+</g>
+<!-- pocket -->
+<path d="M592 262 Q752 286 912 262 L906 480 H598Z" fill="#345488"/>
+<path d="M592 262 Q752 286 912 262 L911 306 Q752 330 593 306Z" fill="#3e629c"/>
+<g fill="none" stroke="#f2a65a" stroke-width="4" stroke-dasharray="13 8" stroke-linecap="round">
+<path d="M606 280 Q752 301 898 280"/><path d="M606 296 Q752 317 898 296"/>
+<path d="M894 318 L890 480"/>
+<path d="M610 480 V318"/>
+</g>
+<!-- thread -->
+<path d="M150 414 H352 M388 414 C470 414 520 414 560 390 S580 290 602 288" fill="none" stroke="#f2a65a" stroke-width="4" stroke-linecap="round"/>
+<g><rect x="68" y="380" width="76" height="50" rx="7" fill="#141d30" stroke="#fbf6ec" stroke-width="4"/><path d="M56 438h100" stroke="#fbf6ec" stroke-width="6" stroke-linecap="round"/><path d="M82 396l9 8-9 8M98 413h16" fill="none" stroke="#f2a65a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<circle cx="370" cy="414" r="22" fill="#c97b3d"/><circle cx="370" cy="414" r="14" fill="#e8a56b"/><circle cx="370" cy="414" r="5" fill="#8a4d1f"/>
+<text x="176" y="450" font-size="22" fill="#c3cde0">your computer</text>
+<text x="402" y="450" font-size="22" fill="#c3cde0">your server</text>
+</svg>
