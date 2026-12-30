@@ -1,0 +1,55 @@
+# Threat model
+
+## What is at stake
+
+**A paired phone has a full shell on your computer**, with your user's rights. So has anybody who gets hold of a valid pairing code and can reach the address in it. Everything else follows from that.
+
+## Who can do what
+
+| Attacker | Stopped by | What remains |
+|---|---|---|
+| Somebody on the internet | Only 443 and 80 are open. Without a path of 256 random bits: 404. Limits per address. | Denial of service |
+| Somebody on the network path | TLS. With Orca, end-to-end encryption inside it as well. | Sees that you use the gateway |
+| Somebody with the secret address | The login of the tool: pairing with Orca. | Can reach the tool's login |
+| Somebody with a pairing code | The client replaces it: when the window closes, after two minutes at the latest (macOS), or after Enter (Linux). | Until then, whoever scans it gets in |
+| Another enrolled computer | sshd allows one port per key: no other port, no shell, no connection to other services. | Shares the gateway's capacity |
+| Somebody who sends you an enrolment link | The code has to be typed at the computer that asked. The page names that computer. | People who pass on codes |
+| Somebody who left your GitLab group | Checked every minute. Open connections are cut. | About a minute; up to `GRACE_MINUTES` if GitLab is down |
+| Whoever takes over the gateway | See the next section. | See the next section |
+
+## If the gateway is compromised
+
+The gateway sees **metadata**: people, computer names, IP addresses, times, amounts of data. With `PROFILE=orca` it does not see content, because app and desktop encrypt between them with a key that travels in the QR code, not through the gateway. With `PROFILE=websocket` it sees everything the tool does not encrypt itself.
+
+A compromised gateway can cut connections, enrol further computers and reach the tool's port on every connected computer. The client asks ssh to forward exactly one local port, so the gateway should not reach anything else. **This has not been tested against a deliberately malicious gateway.**
+
+The private key of the host CA is on the gateway after installation. Whoever copies it can pretend to be your gateway for as long as computers trust that CA. [Move it away](operations.md#move-the-host-ca-off-the-server).
+
+## Profiles
+
+| | `orca` | `websocket` |
+|---|---|---|
+| Tunnel, enrolment, secret address, block, limits | yes | yes |
+| First message checked, only the current protocol version | yes | **no** |
+| Readable text refused after the first message | yes | **no** |
+| Who authenticates the phone | Orca, by pairing | **your tool, alone** |
+
+With `websocket`, the secret address is the only thing between the internet and the login of your tool. Addresses end up in histories, screenshots and logs of other programs. **Never use this profile for a tool without a login of its own.**
+
+Why only the current protocol version with `orca`: it ties every message to one session, the older one does so less strictly. The filter works on the gateway. On your own network, without a gateway in between, Orca decides for itself. For the most careful start, pair the phone for the first time on a network you trust, then once more through the gateway.
+
+## Known limits
+
+- **One server.** If it is down, nobody gets in from outside. Work at the desk goes on.
+- **No second factor of its own.** In mode `gitlab`, require two-factor authentication in GitLab. The gateway does not check it, nor whether an account is marked as external.
+- **Mode `code` never asks again.** There is no identity provider to notice that somebody left. Access ends through expiry (`VALID_HOURS`) or a block.
+- **A block applies to one computer.** A person who is still allowed to enrol can enrol again with a new key. Remove the person first.
+- **Push notifications** of the Orca app go through Orca's makers, not through this gateway. They process title and text.
+- **Local processes.** While a pairing code is created, the secret address is briefly visible in the process list of your own computer, because Orca's CLI takes it as an argument.
+- **Local firewall.** After the first pairing Orca listens on all interfaces of your computer. The tunnel only uses `127.0.0.1`. If you do not need access from your local network, let your firewall refuse incoming connections for it. We expect that to work on macOS, but have not measured it.
+- **Load.** Not measured beyond a handful of connections.
+- **Not reviewed** by an independent security specialist.
+
+## Data the gateway keeps
+
+`relay.db`: GitLab user number and name (or the name you gave with `invite`), computer name, public key, hash of the address, start and end. Deleted `RETENTION_DAYS` after the end. Logs contain counts, port numbers and sshd's messages with key fingerprints, but no secret addresses and no IP addresses of phones or computers. If you host this for other people, tell them.

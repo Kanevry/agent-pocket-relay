@@ -4,7 +4,7 @@
 #
 #   pocket-relay setup DOMAIN   remember the gateway and its SSH host CA
 #   pocket-relay on             enrol if necessary, open the tunnel, connect a phone
-#   pocket-relay phone          connect another phone
+#   pocket-relay pair           connect another phone (also: phone)
 #   pocket-relay status         what works, what does not
 #   pocket-relay off            close the tunnel
 #   pocket-relay new-address    new secret address, every phone has to be connected again
@@ -207,7 +207,7 @@ remove() {
   say "Removed. Please also remove the phone in your tool (Orca: Settings, Mobile)."
 }
 
-command=${1:-help}
+command=${1:-help}; if [ "$command" = pair ]; then command=phone; fi
 case "$command" in
   setup) setup "${2:-}"; say "Next: pocket-relay on"; exit ;;
   app) app; exit ;;

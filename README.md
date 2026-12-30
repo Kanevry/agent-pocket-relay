@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hero.svg" width="960" alt="Your agents, in your pocket. A phone in a denim pocket, connected by one thread through your server to your computer.">
+  <img src="assets/hero.svg" width="960" alt="Your coding agents, on your phone. A terminal on the computer and a phone show the same agent session with the same open question, joined through your server.">
 </p>
 
 **See and steer the coding agents on your own computer from your phone, through a small server you run yourself.**
@@ -22,7 +22,7 @@ It is made for desktop tools that run coding agents and can be controlled over W
 ## How it works
 
 <p align="center">
-  <img src="assets/architecture.svg" width="960" alt="The phone connects to your server over secure WebSocket. Your computer connects to the same server through an outgoing SSH tunnel.">
+  <img src="assets/architecture.svg" width="960" alt="Your phone connects to your server over TLS. Your computer connects to the same server over SSH, outgoing only.">
 </p>
 
 Pairing a phone with Orca, using a one-time code:

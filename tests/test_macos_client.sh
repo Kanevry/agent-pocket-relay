@@ -1,6 +1,6 @@
 #!/bin/bash
 # The macOS client without windows, launchd, Orca, network or your home directory: everything around it is a stand-in.
-# shellcheck disable=SC2319  # $? of a condition is exactly what is meant here
+# shellcheck disable=SC2319,SC2016  # stand-ins expand their own variables; $? of a condition is exactly what is meant here
 [ "$(uname)" = Darwin ] || { echo "SKIPPED: macOS only"; exit 0; }
 C="$(cd "$(dirname "$0")/.." && pwd)/client/macos"; T=$(mktemp -d); mkdir "$T/bin"; n=0; failed=0
 CA="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'A%.0s' {1..43})"
@@ -68,7 +68,7 @@ P="$W/home/Library/LaunchAgents/local.pocket-relay.plist"; args=$(plutil -extrac
 client status | says "Tunnel:   connected"; ok "status: connected" $?
 echo "old message" > "$D/tunnel.log"; client status | says "Tunnel:   connected"; ok "an old error message does not mean: disconnected" $?
 client off >/dev/null; [ ! -e "$P" ] && [ ! -e "$W/up" ]; ok "off: tunnel ended, not started at login" $?
-: > "$W/log"; client on </dev/null | says "Connected"; ! grep -q "a/new" "$W/log" && ! grep -q "window qr" "$W/log"; ok "on again: no new enrolment, no new code" $?
+: > "$W/log"; client on </dev/null | says "Connected" && ! grep -q "a/new" "$W/log" && ! grep -q "window qr" "$W/log"; ok "on again: no new enrolment, no new code" $?
 touch "$W/refused"; { sleep 2; rm "$W/refused"; } & client on <<< GOOD >/dev/null; wait
 [[ "$(cat "$W/finish")" == *'"new_address":false'* ]] && [ "$(saved address)" = wss://relay.example.org/r/secret ]; ok "enrolment over: renewed, the address stays" $?
 client remove >/dev/null; [ -z "$(ls -A "$D")" ] && grep -q '"address":"wss://' "$W/leave"; ok "remove: signed off at the gateway, nothing left here" $?

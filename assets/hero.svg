@@ -1,35 +1,77 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" width="960" height="480" role="img" aria-labelledby="t d">
-<title id="t">agent-pocket-relay: your agents, in your pocket</title>
-<desc id="d">A phone in a denim pocket shows a coding agent asking a question. One orange thread runs from a computer through a copper rivet, your server, to the pocket.</desc>
-<style>text{font-family:ui-sans-serif,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
-<rect width="960" height="480" rx="20" fill="#141d30"/>
-<text class="m" x="56" y="76" font-size="24" fill="#f2a65a">agent-pocket-relay</text>
-<text x="53" y="160" font-size="66" font-weight="750" letter-spacing="-1.5" fill="#fbf6ec">Your agents,</text>
-<text x="53" y="232" font-size="66" font-weight="750" letter-spacing="-1.5" fill="#fbf6ec">in your pocket.</text>
-<text x="56" y="288" font-size="27" fill="#c3cde0">Watch and steer the coding agents</text>
-<text x="56" y="322" font-size="27" fill="#c3cde0">on your computer, via your own server.</text>
-<!-- phone -->
-<g transform="rotate(5 760 250)">
-<rect x="640" y="34" width="232" height="420" rx="34" fill="#05080f" stroke="#5b6d90" stroke-width="3"/>
-<rect x="652" y="46" width="208" height="400" rx="24" fill="#fbf6ec"/>
-<rect x="722" y="56" width="68" height="14" rx="7" fill="#05080f"/>
-<text x="670" y="112" font-size="23" font-weight="700" fill="#141d30">All tests pass.</text>
-<text x="670" y="142" font-size="23" fill="#141d30">Open the PR?</text>
-<rect x="670" y="164" width="172" height="46" rx="14" fill="#c65f1a"/>
-<text x="756" y="195" font-size="23" font-weight="700" fill="#fff" text-anchor="middle">Go ahead</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640" role="img" aria-labelledby="t d">
+<title id="t">agent-pocket-relay: your coding agents, on your phone</title>
+<desc id="d">A terminal on the computer and a phone show the same agent session: Retry failed webhooks, with the same steps, the same diff and the same open question. A line joins the question in both places through your server.</desc>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:#f4f4f2;white-space:pre}.m{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}.a{fill:#f0cf65}.d{fill:#8f8f8b}.l{fill:#c6c6c2}.k{fill:#111112}.b{font-weight:600}.h{font-size:48px;font-weight:600;letter-spacing:-1.2px}.s{font-size:18px}.p{font-size:15px}.c{font-size:12px}.t{font-size:14px}.r{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}</style>
+<defs>
+<linearGradient id="bg" x2="0" y2="1"><stop stop-color="#161617"/><stop offset="1" stop-color="#0c0c0d"/></linearGradient>
+<linearGradient id="win" x2="0" y2="1"><stop stop-color="#1c1c1e"/><stop offset="1" stop-color="#141415"/></linearGradient>
+<linearGradient id="edge" x2="0" y2="1"><stop stop-color="#5a5a5c"/><stop offset="1" stop-color="#2c2c2e"/></linearGradient>
+<linearGradient id="body" x2="1" y2="1"><stop stop-color="#38383a"/><stop offset=".5" stop-color="#1d1d1f"/><stop offset="1" stop-color="#2a2a2c"/></linearGradient>
+<filter id="sh" x="-30%" y="-20%" width="160%" height="150%"><feDropShadow dy="24" stdDeviation="24" flood-color="#000" flood-opacity=".55"/></filter>
+<clipPath id="card"><rect width="960" height="640" rx="16"/></clipPath>
+</defs>
+<g clip-path="url(#card)"><rect width="960" height="640" fill="url(#bg)"/>
+<text x="48" y="64" class="s m d">agent-pocket-relay</text>
+<text x="46" y="128" class="h">Your coding agents,</text>
+<text x="46" y="182" class="h">on your phone.</text>
+<text x="48" y="222" class="s l">Through a small server you run yourself.</text>
+<g transform="translate(48 256)">
+<rect width="456" height="440" rx="12" fill="url(#win)" filter="url(#sh)"/><rect x=".5" y=".5" width="455" height="439" rx="11.500" fill="none" stroke="#38383a"/><path d="M1 40.500H455" stroke="#2a2a2c"/>
+<g fill="#48484a"><circle cx="24" cy="20" r="5"/><circle cx="40" cy="20" r="5"/><circle cx="56" cy="20" r="5"/></g>
+<text x="228.0" y="25" class="p d" text-anchor="middle">your computer</text>
+<text x="24" y="72" class="t m d">$</text>
+<text x="48" y="72" class="t m ">agent "Retry failed webhooks"</text>
+<path class="r" d="M25 95l3 3 6-7" stroke="#8f8f8b"/>
+<text x="48" y="100" class="t m l">Read delivery queue</text>
+<path class="r" d="M25 119l3 3 6-7" stroke="#8f8f8b"/>
+<text x="48" y="124" class="t m l">Add backoff</text>
+<text x="432" y="124" class="t m d" text-anchor="end">+2 −1</text>
+<rect x="40" y="156" width="392" height="44" fill="#f0cf65" fill-opacity=".07"/>
+<text x="48" y="150" class="t m d">- await wait(1000)</text>
+<text x="48" y="172" class="t m ">+ let ms = 1000 * 2**n</text>
+<text x="48" y="194" class="t m ">+ await wait(ms)</text>
+<path class="r" d="M25 219l3 3 6-7" stroke="#8f8f8b"/>
+<text x="48" y="224" class="t m l">Run 42 tests</text>
+<circle cx="29" cy="252" r="4" fill="#f0cf65"/><text x="48" y="257" class="t m b">Also retry on 429?</text>
+<text x="48" y="284" class="t m l">› Yes, retry</text>
+<text x="48" y="308" class="t m d">  Skip</text>
+<text x="48" y="348" class="t m d">Waiting here and on your phone</text>
 </g>
-<!-- pocket -->
-<path d="M592 262 Q752 286 912 262 L906 480 H598Z" fill="#345488"/>
-<path d="M592 262 Q752 286 912 262 L911 306 Q752 330 593 306Z" fill="#3e629c"/>
-<g fill="none" stroke="#f2a65a" stroke-width="4" stroke-dasharray="13 8" stroke-linecap="round">
-<path d="M606 280 Q752 301 898 280"/><path d="M606 296 Q752 317 898 296"/>
-<path d="M894 318 L890 480"/>
-<path d="M610 480 V318"/>
+<g transform="translate(648 60)">
+<rect width="264" height="520" rx="44" fill="url(#body)" filter="url(#sh)"/><rect x=".5" y=".5" width="263" height="519" rx="43.5" fill="none" stroke="url(#edge)"/>
+<rect x="7.5" y="7.5" width="249" height="505" rx="36.5" fill="#0e0e0f" stroke="#000"/>
+<rect x="100" y="18" width="64" height="18" rx="9" fill="#000"/>
+<text x="32" y="32" class="c b">9:41</text>
+<rect x="212.5" y="22.5" width="19" height="9" rx="2.5" fill="none" stroke="#8f8f8b"/><rect x="214" y="24" width="12" height="6" rx="1" fill="#c6c6c2"/>
+<text x="24" y="72" class="p b">Retry failed webhooks</text>
+<text x="24" y="92" class="c d">your computer</text>
+<path d="M8 108.500H256" stroke="#262628"/>
+<path class="r" d="M25 132l3 3 6-7" stroke="#8f8f8b"/>
+<text x="44" y="136" class="c l">Read delivery queue</text>
+<text x="240" y="136" class="c d" text-anchor="end">8s</text>
+<path class="r" d="M25 156l3 3 6-7" stroke="#8f8f8b"/>
+<text x="44" y="160" class="c l">Add backoff</text>
+<text x="240" y="160" class="c d" text-anchor="end">41s</text>
+<rect x="24.500" y="176.500" width="215" height="108" rx="8" fill="#161617" stroke="#2a2a2c"/><path d="M24.500 204.500h215" stroke="#2a2a2c"/>
+<text x="36" y="195" class="c m l">src/retry.ts</text>
+<text x="228" y="195" class="c m d" text-anchor="end">+2 −1</text>
+<path d="M25 232H239V276.500a7.500 7.500 0 0 1-7.500 7.500H32.500a7.500 7.500 0 0 1-7.500-7.500Z" fill="#f0cf65" fill-opacity=".07"/>
+<text x="36" y="224" class="c m d">- await wait(1000)</text>
+<text x="36" y="248" class="c m">+ let ms = 1000 * 2**n</text>
+<text x="36" y="270" class="c m">+ await wait(ms)</text>
+<path class="r" d="M25 308l3 3 6-7" stroke="#8f8f8b"/>
+<text x="44" y="312" class="c l">Run 42 tests</text>
+<text x="240" y="312" class="c d" text-anchor="end">19s</text>
+<path d="M8 336H256V476a36 36 0 0 1-36 36H44a36 36 0 0 1-36-36Z" fill="#1a1a1c"/><path d="M8 336.500H256" stroke="#323234"/>
+<circle cx="28" cy="364" r="4" fill="#f0cf65"/><text x="44" y="368" class="c d">Waiting for you</text>
+<text x="24" y="400" class="p b">Also retry on 429?</text>
+<rect x="24" y="424" width="104" height="40" rx="8" fill="#f4f4f2"/><rect x="136.500" y="424.500" width="103" height="39" rx="7.500" fill="#29292b" stroke="#3a3a3d"/>
+<text x="76" y="449" class="p k b" text-anchor="middle">Yes, retry</text>
+<text x="188" y="449" class="p" text-anchor="middle">Skip</text>
+<rect x="92" y="496" width="80" height="4" rx="2" fill="#5a5a5c"/>
 </g>
-<!-- thread -->
-<path d="M150 414 H352 M388 414 C470 414 520 414 560 390 S580 290 602 288" fill="none" stroke="#f2a65a" stroke-width="4" stroke-linecap="round"/>
-<g><rect x="68" y="380" width="76" height="50" rx="7" fill="#141d30" stroke="#fbf6ec" stroke-width="4"/><path d="M56 438h100" stroke="#fbf6ec" stroke-width="6" stroke-linecap="round"/><path d="M82 396l9 8-9 8M98 413h16" fill="none" stroke="#f2a65a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g>
-<circle cx="370" cy="414" r="22" fill="#c97b3d"/><circle cx="370" cy="414" r="14" fill="#e8a56b"/><circle cx="370" cy="414" r="5" fill="#8a4d1f"/>
-<text x="176" y="450" font-size="22" fill="#c3cde0">your computer</text>
-<text x="402" y="450" font-size="22" fill="#c3cde0">your server</text>
+<path d="M504 508H562.0M590.0 508H648" stroke="#77777a" stroke-width="1.500"/><circle cx="504" cy="508" r="3" fill="#a5a5a3"/><circle cx="648" cy="508" r="3" fill="#a5a5a3"/><circle cx="576.0" cy="508" r="13.250" fill="#141415" stroke="#77777a" stroke-width="1.500"/><circle cx="576.0" cy="508" r="4" fill="#f0cf65"/>
+<text x="576.0" y="544" class="p d" text-anchor="middle">your server</text>
+</g>
+<rect x=".5" y=".5" width="959" height="639" rx="15.5" fill="none" stroke="#343436"/>
 </svg>

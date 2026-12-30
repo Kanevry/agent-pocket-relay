@@ -1,0 +1,31 @@
+#cloud-config
+# Example for any provider that supports cloud-init, with Ubuntu 24.04. Not tested yet.
+#
+# Before you start the server:
+#   - set DOMAIN below, and your own SSH key
+#   - allow TCP 443 and 80 from everywhere, TCP 22 only from your own address
+#   - point DOMAIN to the server as soon as it has its address; the script waits up to 15 minutes for that
+# Progress: /var/log/cloud-init-output.log
+# Do not put a GitLab token here: at many providers every process on the server can read this file.
+package_update: true
+packages: [git, unattended-upgrades]
+ssh_pwauth: false
+ssh_authorized_keys:
+  - ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY you@example.org
+write_files:
+  - path: /root/relay.env
+    permissions: "0600"
+    content: |
+      DOMAIN=relay.example.org
+      AUTH_MODE=code
+  - path: /root/relay-setup.sh
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      git clone --depth 1 https://github.com/Kanevry/agent-pocket-relay.git /opt/agent-pocket-relay
+      domain=$(sed -n 's/^DOMAIN=//p' /root/relay.env)
+      for _ in $(seq 180); do getent ahosts "$domain" >/dev/null && break; sleep 5; done
+      /opt/agent-pocket-relay/server/install.sh --config /root/relay.env --yes
+runcmd:
+  - [/root/relay-setup.sh]

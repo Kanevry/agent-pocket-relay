@@ -116,7 +116,7 @@ class GitLab:
                                        "redirect_uri": ORIGIN + "/a/callback", "code_verifier": r["verifier"]}).encode()
         with http_client.open(urllib.request.Request(self.url + "/oauth/token", body), timeout=15) as answer:
             token = json.load(answer)["id_token"]
-        # Fetched straight from GitLab over TLS, so these checks suffice (OpenID Connect Core 3.1.3.7, item 6).
+        # Fetched straight from GitLab over TLS, so these checks suffice (OpenID Connect Core, "ID Token Validation", item 6).
         part = token.split(".")[1]
         c = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
         if (c["iss"].rstrip("/") != self.url or c["aud"] != self.client or c["exp"] < time.time()

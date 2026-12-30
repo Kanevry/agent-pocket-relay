@@ -1,0 +1,30 @@
+# Contributing
+
+Especially welcome: results from real installations (Ubuntu version, app version, phone), other tools with `PROFILE=websocket`, Android, and a test with a deliberately malicious gateway.
+
+## Rules
+
+- **Closed when in doubt.** Missing, broken or old data means: nobody gets in. Add a test for it.
+- **No new dependencies** on the gateway: Python standard library, OpenSSH, nginx.
+- **Claim only what was tested**, and say with what. Mark the rest as not tested.
+- Never log secret addresses, codes or tokens. Use `example.org` and `192.0.2.0/24` in examples.
+- Shell scripts in `client/macos` have to run with the bash 3.2 of macOS. `cmd | grep -q` under `pipefail` is a [race](docs/lessons-learned.md).
+
+## Tests
+
+They use only 127.0.0.1, temporary directories and invented people.
+
+```bash
+python3 tests/test_broker.py
+python3 tests/test_enroll.py        # about a minute
+python3 tests/test_end_to_end.py    # needs nginx (with stream), sshd and lsof
+tests/test_install.sh
+tests/test_macos_client.sh          # macOS only
+shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh tests/*.sh
+```
+
+`tests/install-smoke.sh` installs for real. Only on a machine you can throw away.
+
+## Roadmap
+
+Not built, no dates: Windows client, further identity providers (GitHub, generic OpenID Connect), signed macOS app, a protocol check on the computer as well. Not planned: an HTTP proxy, a plug-in system.

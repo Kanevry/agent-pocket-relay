@@ -1,0 +1,48 @@
+# Configuration
+
+One file, `server/config.env`: `KEY=value`, no quotes, no spaces. It is read, never executed, and unknown keys are refused. After a change, `sudo ./install.sh` shows the difference and `--yes` applies it.
+
+## Settings
+
+| Key | Default | Meaning |
+|---|---|---|
+| `DOMAIN` | required | Public name. A new name means a new certificate, and every computer has to be set up again. |
+| `PROFILE` | `orca` | `orca` checks the first message and admits only the current pairing protocol. `websocket` passes connections on **without checking content**, always to the path `/`; [the tool itself must authenticate its users](threat-model.md#profiles). |
+| `AUTH_MODE` | `code` | `code`: one-time codes from `relay-admin invite`. `gitlab`: members of a GitLab group. |
+| `GITLAB_URL` | | `https://` address of your GitLab, without `/api` |
+| `GITLAB_CLIENT_ID` | | ID of the OAuth application, see below |
+| `GITLAB_GROUP` | | Full path of the group. Only **direct**, active members count, never inherited ones. |
+| `GITLAB_TOKEN_FILE` | | File on the server with the group access token. Copied to `/etc/relay/gitlab-token`; you can delete the original. |
+| `VALID_HOURS` | `720` | How long an enrolment lasts (1 to 8760). Applies to new enrolments and renewals. |
+| `CHECK_SECONDS` | `60` | How often GitLab is asked who is still a member. Larger: removal takes effect later. |
+| `GRACE_MINUTES` | `30` | How long people stay connected while GitLab does not answer. |
+| `RETENTION_DAYS` | `30` | When ended enrolments are deleted. |
+| `MACHINES_PER_PERSON` | `5` | Computers per person at the same time. |
+| `PHONES_PER_MACHINE` | `10` | Connections per computer at the same time. One phone may use several. |
+| `PHONES_PER_IP`, `TUNNELS_PER_IP` | `50` each | Connections per public address. An office usually shares one: raise both above the number of its phones and computers. |
+| `HELLO_EXTRA_FIELDS` | empty | Fields the Orca app may send in its first message in addition to the known ones, separated by commas. See [troubleshooting](troubleshooting.md#after-an-app-update-nobody-gets-in). |
+| `ACME_EMAIL` | empty | Contact address for Let's Encrypt. |
+| `TLS_CERT`, `TLS_KEY` | empty | Your own certificate instead of Let's Encrypt, absolute paths. Phones must trust it. Reload nginx yourself after a renewal. |
+
+Fixed on purpose: lists expire after 3 minutes, enforcer and broker check every 3 seconds, an enrolment has 10 minutes and 5 attempts, codes from `invite` are valid once and for 10 minutes.
+
+## GitLab
+
+1. **Group.** Create one just for this, for example `example/relay`, and add people directly. Require two-factor authentication there; the gateway does not check it.
+2. **Application.** An OAuth application in GitLab: redirect URI `https://relay.example.org/a/callback`, **not** confidential, scope `openid` only. Its ID goes into `GITLAB_CLIENT_ID`. There is no secret, the gateway uses PKCE.
+3. **Token.** A group access token of the same group, role Guest, scope `read_api`. Write it into a file only root can read. **It expires**, and then everybody is out after `GRACE_MINUTES`. Put the date into your calendar, see [renewing it](operations.md#renew-the-gitlab-token).
+
+Other identity providers, GitHub for example, are not supported yet.
+
+## nginx capacity
+
+A phone and a tunnel each take several of nginx's connections. Ubuntu's stock limit (`worker_connections 768` per worker) is enough for a small group. For many users raise it in `/etc/nginx/nginx.conf`; the installer does not touch that file.
+
+## Client
+
+| | macOS | Linux |
+|---|---|---|
+| Files | `~/Library/Application Support/pocket-relay` | `~/.config/pocket-relay` |
+| Service | LaunchAgent `local.pocket-relay` | user unit `pocket-relay.service` |
+| Port of the tool | Orca: found automatically. Others: `pocket-relay port N` | `pocket-relay on --local-port=N`, default 6768 with Orca |
+| Orca in an unusual place | `ORCA_CLI_COMMAND=/path/to/cli` | the same |
