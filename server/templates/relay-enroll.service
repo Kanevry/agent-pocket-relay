@@ -1,0 +1,28 @@
+[Unit]
+Description=Relay gateway: enrolment (who may connect, and until when)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=relay
+StateDirectory=relay
+StateDirectoryMode=0755
+EnvironmentFile=/etc/relay/enroll.env
+@GITLAB@LoadCredential=gitlab-token:/etc/relay/gitlab-token
+@GITLAB@Environment=GITLAB_TOKEN_FILE=%d/gitlab-token
+ExecStart=/usr/bin/python3 -I /opt/relay/enroll.py
+UMask=0077
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

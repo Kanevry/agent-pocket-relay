@@ -1,0 +1,222 @@
+#!/usr/bin/python3 -I
+"""Operator commands on the gateway. Run as root.
+
+  relay-admin list                    enrolled computers, their ports and what is connected
+  relay-admin invite [PERSON]         one-time enrolment code, valid 10 minutes (AUTH_MODE=code)
+  relay-admin block PORT              cut a computer off now and keep it off (same as: relay-block PORT)
+  relay-admin unblock PORT            allow it again
+  relay-admin client-config           what a computer needs to know about this gateway
+  relay-admin rotate-host-key [CA]    new SSH host key, signed by the host CA (path to its private key)
+  relay-admin enforce                 used by relay-enforcer.service: ends tunnels that are no longer valid
+"""
+import base64
+import hashlib
+import json
+import os
+import pwd
+import re
+import secrets
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+DATA = os.environ.get("DATA_DIR", "/var/lib/relay")
+ETC = os.environ.get("ETC_DIR", "/etc/relay")
+BLOCKED = ETC + "/blocked"
+SSH = ETC + "/ssh"
+INTERVAL_S, INVITE_S, CERT_DAYS = 3, 600, 3650
+
+
+def fail(message):
+    sys.exit(f"relay-admin: {message}")
+
+
+def run(*command, **options):
+    return subprocess.run(command, capture_output=True, text=True, **options)
+
+
+def listeners():
+    """{port: {pid, ...}} for every loopback listener in the tunnel range."""
+    found = {}
+    result = run("ss", "-Hltnp")
+    if result.returncode:
+        raise OSError("ss failed")
+    for line in result.stdout.splitlines():
+        m = re.search(r"\s127\.0\.0\.1:(2\d{4})\s", line)
+        if m:
+            found.setdefault(int(m[1]), set()).update(int(p) for p in re.findall(r"pid=(\d+)", line))
+    return found
+
+
+def end_tunnel(port, pids):
+    """End the sshd session holding this port. Newer OpenSSH calls that process sshd-session."""
+    ended = False
+    for pid in pids:
+        name = os.path.basename(run("ps", "-o", "comm=", "-p", str(pid)).stdout.strip().rstrip(":"))
+        if name in ("sshd", "sshd-session"):
+            try:
+                os.kill(pid, signal.SIGTERM)
+                ended = True
+            except ProcessLookupError:
+                pass
+    if ended:
+        print(f"tunnel on port {port} ended", flush=True)
+
+
+def valid_ports():
+    """Ports that may have a tunnel right now. Missing, broken or expired list: none."""
+    try:
+        with open(DATA + "/routes.json", encoding="utf-8") as f:
+            data = json.load(f)
+        if not data["valid_until"] > time.time():
+            return set()
+        return {p for p in data["routes"].values() if str(p) not in os.listdir(BLOCKED)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
+def enforce():
+    while True:
+        try:
+            # Listeners first: a computer that enrols in between is then already in the list of valid ports.
+            for port, pids in listeners().items():
+                if port not in valid_ports():
+                    end_tunnel(port, pids)
+        except Exception as e:
+            print(f"check failed: {type(e).__name__}", flush=True)
+        time.sleep(INTERVAL_S)
+
+
+def port_argument(args):
+    if len(args) != 1 or not re.fullmatch(r"2\d{4}", args[0]):
+        fail("give a port from 20000 to 29999, see: relay-admin list")
+    return int(args[0])
+
+
+def block(args):
+    """The marker alone is enough: broker, sshd and enforcer all check it. No database or list has to be intact."""
+    port = port_argument(args)
+    os.makedirs(BLOCKED, mode=0o755, exist_ok=True)
+    with open(f"{BLOCKED}/{port}", "w", encoding="utf-8"):
+        pass
+    for _ in range(10):
+        pids = listeners().get(port)
+        if pids is None:
+            print(f"blocked: {port}. Open phone connections end within about 3 seconds.")
+            return
+        end_tunnel(port, pids)
+        time.sleep(0.5)
+    fail(f"port {port} is marked as blocked, but its tunnel is still up. Stop everything with: systemctl stop relay-sshd")
+
+
+def unblock(args):
+    port = port_argument(args)
+    try:
+        os.remove(f"{BLOCKED}/{port}")
+    except FileNotFoundError:
+        fail(f"{port} was not blocked")
+    print(f"unblocked: {port}. If it is still enrolled, the computer reconnects by itself.")
+
+
+def database():
+    """Open the database as its owner, never as root."""
+    path = DATA + "/relay.db"
+    if not os.path.exists(path):
+        fail("no database yet, is relay-enroll running?")
+    if os.geteuid() == 0:
+        owner = pwd.getpwuid(os.stat(path).st_uid)
+        os.setgroups([])
+        os.setgid(owner.pw_gid)
+        os.setuid(owner.pw_uid)
+    db = sqlite3.connect(path, timeout=5)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def show(_):
+    up, valid = listeners(), valid_ports()
+    blocked = set(os.listdir(BLOCKED))
+    print(f"{'PORT':6}{'STATE':13}{'UNTIL':18}{'PERSON':22}COMPUTER")
+    for m in database().execute("SELECT * FROM machines ORDER BY id"):
+        port = 20100 + m["id"]
+        if str(port) in blocked:
+            state = "blocked"
+        elif m["blocked"]:
+            state = "no member"
+        elif m["until"] < time.time():
+            state = "expired"
+        elif port not in valid:
+            state = "on hold"
+        else:
+            state = "connected" if port in up else "offline"
+        until = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["until"]))
+        print(f"{port:<6}{state:13}{until:18}{m['person'][:20]:22}{m['name']}")
+
+
+def invite(args):
+    if os.path.exists(ETC + "/gitlab-token") and not os.environ.get("DATA_DIR"):
+        print("Note: this only works with AUTH_MODE=code.", file=sys.stderr)
+    person = args[0] if args else "owner"
+    if not re.fullmatch(r"[\w.@-]{1,40}", person):
+        fail("PERSON may contain letters, digits and . _ @ -")
+    code = base64.b32encode(secrets.token_bytes(10)).decode()  # 80 bits: anyone may try, nobody can guess
+    db = database()
+    db.execute("INSERT INTO invites VALUES(?,?,?)", (hashlib.sha256(code.encode()).hexdigest(), person, int(time.time()) + INVITE_S))
+    db.commit()
+    print(f"Code for {person}, valid once, for {INVITE_S // 60} minutes:\n\n    " + "-".join(re.findall("....", code)) + "\n")
+
+
+def client_config(_):
+    with open(ETC + "/domain", encoding="utf-8") as f:
+        domain = f.read().strip()
+    with open(SSH + "/host_ca.pub", encoding="utf-8") as f:
+        ca = " ".join(f.read().split()[:2])
+    print(f"GATEWAY={domain}\nHOST_CA={ca}")
+    print(run("ssh-keygen", "-lf", SSH + "/host_ca.pub").stdout.strip(), file=sys.stderr)
+
+
+def rotate_host_key(args):
+    restart = "--no-restart" not in args
+    args = [a for a in args if a != "--no-restart"]
+    ca = args[0] if args else SSH + "/host_ca"
+    if not os.path.exists(ca):
+        fail(f"the private key of the host CA is not here ({ca}). Give its path, see docs/operations.md")
+    with open(ETC + "/domain", encoding="utf-8") as f:
+        domain = f.read().strip()
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir=SSH) as t:
+        key = t + "/host_key"
+        for command in (["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "relay-gateway", "-f", key],
+                        ["ssh-keygen", "-q", "-s", ca, "-I", "relay-gateway", "-h", "-n", domain,
+                         "-V", f"-1d:+{CERT_DAYS}d", key + ".pub"]):
+            result = run(*command)
+            if result.returncode:
+                fail(result.stderr.strip())
+        # Computers trust the CA, so make sure this key really was signed by the CA they know.
+        known, used = (run("ssh-keygen", "-lf", f).stdout.split()[1:2] for f in (SSH + "/host_ca.pub", ca))
+        if known != used:
+            fail("this is not the CA your computers know (host_ca.pub differs)")
+        for suffix in ("", ".pub", "-cert.pub"):
+            os.replace(key + suffix, SSH + "/host_key" + suffix)
+    print("new host key installed, signed by the host CA")
+    if restart and run("systemctl", "restart", "relay-sshd").returncode:
+        fail("could not restart relay-sshd")
+
+
+COMMANDS = {"list": show, "invite": invite, "block": block, "unblock": unblock, "client-config": client_config,
+            "rotate-host-key": rotate_host_key, "enforce": lambda _: enforce()}
+
+if __name__ == "__main__":
+    arguments = sys.argv[1:]
+    if os.path.basename(sys.argv[0]) == "relay-block":
+        arguments = ["block"] + arguments
+    if not arguments or arguments[0] not in COMMANDS:
+        print(__doc__)
+        sys.exit(2)
+    try:
+        COMMANDS[arguments[0]](arguments[1:])
+    except (OSError, sqlite3.Error) as error:
+        fail(f"{type(error).__name__}: {error}")

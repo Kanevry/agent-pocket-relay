@@ -1,0 +1,16 @@
+[Unit]
+Description=Relay gateway: ends tunnels that are no longer valid
+After=relay-enroll.service
+
+[Service]
+# Runs as root: it has to see and end sshd processes of another user.
+ExecStart=/usr/local/sbin/relay-admin enforce
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

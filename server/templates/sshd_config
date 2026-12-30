@@ -1,0 +1,30 @@
+# Separate sshd instance for tunnels only. Your own administrative SSH access is not touched.
+ListenAddress 127.0.0.1:2222
+HostKey /etc/relay/ssh/host_key
+HostCertificate /etc/relay/ssh/host_key-cert.pub
+PidFile none
+AllowUsers relay-tunnel
+AuthenticationMethods publickey
+AuthorizedKeysFile none
+AuthorizedKeysCommand /opt/relay/relay-keys %t %k
+AuthorizedKeysCommandUser nobody
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM no
+AllowTcpForwarding remote
+AllowStreamLocalForwarding no
+GatewayPorts no
+PermitTunnel no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTTY no
+PermitUserRC no
+MaxSessions 0
+MaxAuthTries 2
+LoginGraceTime 15
+# All computers arrive from 127.0.0.1, so sshd must not judge them by address. nginx limits per real address.
+MaxStartups 100:30:300
+ClientAliveInterval 30
+ClientAliveCountMax 3
+LogLevel ERROR

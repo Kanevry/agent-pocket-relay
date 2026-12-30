@@ -1,0 +1,15 @@
+[Unit]
+Description=Relay gateway: sshd for tunnels only
+After=network.target
+
+[Service]
+# sshd needs /run/sshd. Ubuntu starts its own sshd on demand, so nobody else may have created it.
+RuntimeDirectory=sshd
+RuntimeDirectoryPreserve=yes
+ExecStartPre=/usr/sbin/sshd -t -f /etc/relay/sshd_config
+ExecStart=/usr/sbin/sshd -D -e -f /etc/relay/sshd_config
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

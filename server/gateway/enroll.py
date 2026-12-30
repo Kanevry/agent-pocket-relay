@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Enrolment: ties a computer's SSH key to a person and decides which computers are valid right now.
+
+A computer registers its key (/a/new). The person then proves who they are and gets a code, which has to be typed at that
+computer (/a/finish). A link sent to somebody else is therefore worthless.
+
+AUTH_MODE=gitlab  The browser signs in to GitLab; the code appears there. Direct, active membership of one group is
+                  required, checked at sign-in and again every CHECK_S seconds.
+AUTH_MODE=code    No identity provider. The operator creates a one-time code with `relay-admin invite`.
+
+Writes routes.json (broker) and keys.json (sshd). Both carry an expiry of their own, so access ends even if this service
+hangs. Secret paths are stored as hashes, personal tokens not at all. Standard library only.
+"""
+import base64
+import hashlib
+import hmac
+import html
+import http.server
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ORIGIN = os.environ["ORIGIN"]
+MODE = os.environ["AUTH_MODE"]
+DATA = os.environ.get("DATA_DIR", "/var/lib/relay")
+BLOCKED = os.environ.get("BLOCKED_DIR", "/etc/relay/blocked")
+CA_FILE = os.environ.get("HOST_CA_FILE", "/etc/relay/ssh/host_ca.pub")
+CHECK_S = int(os.environ.get("CHECK_S", 60))
+GRACE_S = int(os.environ.get("GRACE_S", 1800))
+VALID_S = int(os.environ.get("VALID_S", 30 * 86400))
+RETENTION_S = int(os.environ.get("RETENTION_S", 30 * 86400))
+PER_PERSON = int(os.environ.get("MACHINES_PER_PERSON", 5))
+WRITE_S = int(os.environ.get("WRITE_S", 15))
+LIST_VALID_S = int(os.environ.get("LIST_VALID_S", 180))
+REQUEST_S, REQUESTS_MAX, TRIES, FIRST_PORT, LAST_PORT = 600, 200, 5, 20101, 29999
+
+lock, requests = threading.RLock(), {}
+sha = lambda s: hashlib.sha256(s.encode()).hexdigest()
+
+db = sqlite3.connect(DATA + "/relay.db", check_same_thread=False, timeout=5)
+db.row_factory = sqlite3.Row
+db.executescript("""PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL, person TEXT NOT NULL,
+  name TEXT NOT NULL, key TEXT UNIQUE NOT NULL, route TEXT NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL,
+  blocked TEXT);
+CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY, person TEXT NOT NULL, until INTEGER NOT NULL);""")
+
+
+def port_of(machine_id):
+    return FIRST_PORT - 1 + machine_id  # AUTOINCREMENT never hands out an old number again
+
+
+def log(message):
+    print(message, flush=True)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+http_client = urllib.request.build_opener(NoRedirect)
+
+
+class GitLab:
+    """Sign-in through OpenID Connect with PKCE, membership through the group members API."""
+
+    def __init__(self):
+        self.url = os.environ["GITLAB_URL"].rstrip("/")
+        self.client = os.environ["GITLAB_CLIENT_ID"]
+        self.group = os.environ["GITLAB_GROUP"]
+        with open(os.environ["GITLAB_TOKEN_FILE"], encoding="utf-8") as f:
+            self.token = f.read().strip()
+
+    def get(self, path):
+        request = urllib.request.Request(f"{self.url}/api/v4/groups/{urllib.parse.quote(self.group, safe='')}{path}",
+                                         headers={"PRIVATE-TOKEN": self.token})
+        with http_client.open(request, timeout=10) as r:
+            return json.load(r)
+
+    def check(self, subject):
+        """True, False (certainly not a member) or None (no usable answer)."""
+        try:
+            m = self.get(f"/members/{int(subject)}")
+            return (str(m.get("id")) == subject and m.get("state") == "active"
+                    and (m.get("expires_at") or "9999") > time.strftime("%Y-%m-%d"))
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                return None
+        except (OSError, ValueError, AttributeError):
+            return None
+        try:  # 404 also happens when the group moved or the token lost access. Only a readable group makes it a "no".
+            self.get("")
+            return False
+        except (OSError, ValueError):
+            return None
+
+    def login_url(self, r):
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(r["verifier"].encode()).digest()).decode().rstrip("=")
+        return self.url + "/oauth/authorize?" + urllib.parse.urlencode({
+            "client_id": self.client, "redirect_uri": ORIGIN + "/a/callback", "response_type": "code",
+            "scope": "openid", "state": r["state"], "nonce": r["nonce"], "code_challenge_method": "S256",
+            "code_challenge": challenge})
+
+    def person(self, code, r):
+        """Exchange the code. Returns (subject, name, is direct member according to the token)."""
+        body = urllib.parse.urlencode({"grant_type": "authorization_code", "client_id": self.client, "code": code,
+                                       "redirect_uri": ORIGIN + "/a/callback", "code_verifier": r["verifier"]}).encode()
+        with http_client.open(urllib.request.Request(self.url + "/oauth/token", body), timeout=15) as answer:
+            token = json.load(answer)["id_token"]
+        # Fetched straight from GitLab over TLS, so these checks suffice (OpenID Connect Core 3.1.3.7, item 6).
+        part = token.split(".")[1]
+        c = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        if (c["iss"].rstrip("/") != self.url or c["aud"] != self.client or c["exp"] < time.time()
+                or not hmac.compare_digest(str(c.get("nonce")), r["nonce"])):
+            raise ValueError("claims")
+        subject = str(int(c["sub"]))
+        return subject, str(c.get("preferred_username") or subject), self.group in (c.get("groups_direct") or [])
+
+
+class Code:
+    """No identity provider: whoever holds a fresh one-time code may enrol. There is nobody to ask later on."""
+
+    def check(self, subject):
+        return True
+
+
+provider = {"gitlab": GitLab, "code": Code}[MODE]()
+confirmed = {}  # subject -> time of the last good answer, in memory only
+
+
+def blocked_ports():
+    """Ports blocked by the operator, or None if that cannot be determined."""
+    try:
+        return set(os.listdir(BLOCKED))
+    except OSError:
+        return None
+
+
+def write_lists():
+    """Write only what is valid right now. After a restart that is nothing until the provider has answered."""
+    with lock:
+        now, routes, keys, blocked = time.time(), {}, {}, blocked_ports()
+        for m in db.execute("SELECT * FROM machines WHERE blocked IS NULL AND until>?", (now,)):
+            port = port_of(m["id"])
+            if blocked is not None and str(port) not in blocked and now - confirmed.get(m["subject"], 0) < GRACE_S:
+                routes[m["route"]] = keys[m["key"]] = port
+        for name, content in (("routes", routes), ("keys", keys)):
+            path = f"{DATA}/{name}.json"
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump({"valid_until": int(now) + LIST_VALID_S, name: content}, f)
+            os.chmod(path + ".new", 0o644)
+            os.replace(path + ".new", path)
+
+
+def check_people():
+    with lock:
+        subjects = [r[0] for r in db.execute("SELECT DISTINCT subject FROM machines WHERE blocked IS NULL")]
+    for subject in subjects:
+        answer = provider.check(subject)
+        if answer:
+            confirmed[subject] = time.time()
+        elif answer is False:
+            with lock:
+                n = db.execute("UPDATE machines SET blocked='not a member' WHERE subject=? AND blocked IS NULL",
+                               (subject,)).rowcount
+                db.commit()
+                confirmed.pop(subject, None)
+                write_lists()
+            log(f"blocked {n} computer(s): person is no longer a member")
+        else:
+            log("no usable answer from the identity provider, grace period is running")
+
+
+def clean_up():
+    now = time.time()
+    with lock:
+        for k in [k for k, r in requests.items() if r["until"] < now]:
+            del requests[k]
+        db.execute("DELETE FROM invites WHERE until<?", (now,))
+        db.execute("DELETE FROM machines WHERE until<?", (now - RETENTION_S,))
+        db.commit()
+
+
+def forever(interval, *jobs):
+    while True:
+        for job in jobs:
+            try:
+                job()
+            except Exception as e:  # keep running; the lists expire on their own if nothing works any more
+                log(f"{job.__name__} failed: {type(e).__name__}")
+        time.sleep(interval)
+
+
+class Refused(Exception):
+    """args = (HTTP status, message)"""
+
+
+def new_request(d):
+    m = re.fullmatch(r"(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2})(?: .*)?", d["key"])
+    if not m:
+        raise ValueError
+    name = re.sub(r"[^\w .'’-]", "", str(d["name"]))[:40].strip() or "Computer"
+    request_id, secret = secrets.token_urlsafe(16), secrets.token_urlsafe(32)
+    with lock:
+        if len(requests) >= REQUESTS_MAX:
+            raise Refused(503, "too many enrolments right now")
+        requests[request_id] = dict(name=name, key=m[1], secret=sha(secret), until=time.time() + REQUEST_S,
+                                    stage="new", tries=0)
+    link = f"{ORIGIN}/a/k/{request_id}" if MODE == "gitlab" else None
+    return {"request": request_id, "secret": secret, "mode": MODE, "link": link}
+
+
+def redeem(r, code):
+    """Check the code. Returns (subject, person). Call with the lock held."""
+    if MODE == "gitlab":
+        if r["stage"] != "waiting":
+            raise Refused(409, "not confirmed in the browser yet")
+        if not hmac.compare_digest(r["code"], re.sub(r"\D", "", code)):
+            raise Refused(403, "wrong code")
+        return r["subject"], r["person"]
+    wanted = sha(re.sub(r"[^A-Z2-7]", "", code.upper()))
+    row = db.execute("SELECT person FROM invites WHERE hash=? AND until>?", (wanted, time.time())).fetchone()
+    if not row:
+        raise Refused(403, "wrong or expired code")
+    db.execute("DELETE FROM invites WHERE hash=?", (wanted,))
+    db.commit()
+    return "code:" + row["person"], row["person"]
+
+
+def finish(d):
+    with lock:
+        request_id = str(d["request"])
+        r = requests.get(request_id)
+        if not r or r["until"] < time.time() or not hmac.compare_digest(r["secret"], sha(str(d["secret"]))):
+            raise Refused(404, "expired")
+        r["tries"] += r["stage"] != "new" or MODE == "code"
+        if r["tries"] > TRIES:
+            del requests[request_id]
+            raise Refused(429, "too many attempts")
+        subject, person = redeem(r, str(d["code"]))
+        del requests[request_id]
+        now = int(time.time())
+        old = db.execute("SELECT * FROM machines WHERE key=?", (r["key"],)).fetchone()
+        if old and old["subject"] != subject:
+            raise Refused(403, "this key belongs to somebody else")
+        blocked = blocked_ports()
+        if blocked is None or (old and str(port_of(old["id"])) in blocked):
+            raise Refused(403, "blocked by the operator")
+        others = db.execute("SELECT count(*) FROM machines WHERE subject=? AND key!=? AND blocked IS NULL AND until>?",
+                            (subject, r["key"], now)).fetchone()[0]
+        if others >= PER_PERSON:
+            raise Refused(403, f"at most {PER_PERSON} computers per person")
+        path = "/r/" + secrets.token_urlsafe(32)
+        keep = bool(old) and d.get("new_address") is not True  # renewal: the phone stays paired
+        db.execute("""INSERT INTO machines(subject,person,name,key,route,since,until) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(key) DO UPDATE SET name=excluded.name, route=excluded.route, since=excluded.since,
+            until=excluded.until, blocked=NULL""",
+                   (subject, person, r["name"], r["key"], old["route"] if keep else sha(path), now, now + VALID_S))
+        port = port_of(db.execute("SELECT id FROM machines WHERE key=?", (r["key"],)).fetchone()[0])
+        if port > LAST_PORT:
+            db.rollback()
+            raise Refused(503, "no free port left")
+        db.commit()
+        confirmed[subject] = time.time()
+        write_lists()
+    log(f"computer on port {port} enrolled")
+    return {"port": port, "address": None if keep else ORIGIN.replace("https:", "wss:") + path, "hours": VALID_S // 3600}
+
+
+def leave(d):
+    """The computer gives up its own enrolment. It proves itself with the secret path, which only it knows."""
+    path = urllib.parse.urlsplit(str(d["address"])).path
+    with lock:
+        n = db.execute("DELETE FROM machines WHERE route=? AND key=?", (sha(path), str(d["key"]))).rowcount
+        db.commit()
+        write_lists()
+    return {"removed": n}
+
+
+PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Relay</title>
+<style>body{font:17px/1.5 system-ui;max-width:34rem;margin:12vh auto;padding:0 1.2rem;color:#1c1c1e;background:#fafafa}
+h1{font-size:1.5rem}b.c{font:600 2.2rem ui-monospace,monospace;letter-spacing:.15em}
+a.k{display:inline-block;background:#111;color:#fff;padding:.7rem 1.2rem;border-radius:.5rem;text-decoration:none}
+@media(prefers-color-scheme:dark){body{color:#eee;background:#161618}a.k{background:#eee;color:#111}}</style>
+<h1>Relay</h1>%s</html>"""
+HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+           "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version, sys_version, timeout = "relay", "", 15
+
+    def log_message(self, *args):
+        pass  # request lines contain secrets
+
+    def send(self, status, text, content_type="text/html; charset=utf-8", **headers):
+        body = text.encode()
+        self.send_response(status)
+        extra = {k.replace("_", "-"): v for k, v in headers.items()}
+        for k, v in {**HEADERS, "Content-Type": content_type, "Content-Length": str(len(body)), **extra}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def page(self, text, status=200):
+        self.send(status, PAGE % text)
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path == "/a/health":
+            return self.send(200, "ok", "text/plain")
+        if url.path == "/a/client-config":
+            try:
+                with open(CA_FILE, encoding="utf-8") as f:
+                    ca = " ".join(f.read().split()[:2])
+            except OSError:
+                return self.send(503, "host CA missing", "text/plain")
+            return self.send(200, f"GATEWAY={urllib.parse.urlsplit(ORIGIN).hostname}\nHOST_CA={ca}\n", "text/plain")
+        if MODE == "gitlab":
+            if m := re.fullmatch(r"/a/k/([\w-]{22})(/continue)?", url.path):
+                return self.confirm(m[1], bool(m[2]))
+            if url.path == "/a/callback":
+                return self.callback(dict(urllib.parse.parse_qsl(url.query)))
+        self.page("<p>Nothing here.</p>", 404)
+
+    def confirm(self, request_id, go):
+        with lock:
+            r = requests.get(request_id)
+            if not r or r["until"] < time.time() or r["stage"] != "new":
+                return self.page("<p>This enrolment has expired. Please start again on your computer.</p>", 404)
+            if go:
+                cookie = secrets.token_urlsafe(32)
+                r.update(state=secrets.token_urlsafe(32), nonce=secrets.token_urlsafe(32),
+                         verifier=secrets.token_urlsafe(48), cookie=sha(cookie))
+                location = provider.login_url(r)
+        if go:
+            return self.send(303, "", Location=location, Set_Cookie=f"__Host-v={cookie}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={REQUEST_S}")
+        self.page(f"<p>The computer <b>{html.escape(r['name'])}</b> wants to connect to your account.</p>"
+                  "<p>Did you just start this yourself on that computer? If not, close this page.</p>"
+                  f"<p><a class=k href='/a/k/{request_id}/continue'>Yes, sign in with GitLab</a></p>")
+
+    def callback(self, q):
+        cookie = re.search(r"(?:^|;\s*)__Host-v=([\w-]{43})", self.headers.get("Cookie", ""))
+        with lock:
+            r = next((x for x in requests.values()
+                      if x.get("state") and hmac.compare_digest(x["state"].encode(), q.get("state", "").encode())), None)
+            good = (r and r["stage"] == "new" and r["until"] > time.time() and cookie
+                    and hmac.compare_digest(sha(cookie[1]), r["cookie"]))
+            if good:
+                r["stage"] = "checking"
+        if not good or "code" not in q:
+            return self.page("<p>This sign-in expired or was cancelled. Please start again on your computer.</p>", 400)
+        try:
+            subject, person, direct = provider.person(q["code"], r)
+        except Exception as e:
+            r["stage"] = "failed"
+            log(f"sign-in failed: {type(e).__name__}")
+            return self.page("<p>Signing in with GitLab did not work. Please start again on your computer.</p>", 502)
+        if not direct or provider.check(subject) is not True:
+            r["stage"] = "failed"
+            log("refused: not a direct member of the group")
+            return self.page("<p>Your account is not enabled for this relay. Please ask its operator.</p>", 403)
+        code = f"{secrets.randbelow(10**8):08d}"
+        with lock:
+            r.update(subject=subject, person=person, code=code, stage="waiting")
+        self.page(f"<p>Signed in. Type this code on <b>{html.escape(r['name'])}</b>:</p>"
+                  f"<p><b class=c>{code[:4]} {code[4:]}</b></p><p>Never pass it on. You can close this page afterwards.</p>")
+
+    def do_POST(self):
+        action = {"/a/new": new_request, "/a/finish": finish, "/a/leave": leave}.get(self.path)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not action:
+                raise Refused(404, "not found")
+            if not 0 < length < 4096:
+                raise ValueError
+            status, answer = 200, action(json.loads(self.rfile.read(length)))
+        except Refused as e:
+            status, answer = e.args[0], {"error": e.args[1]}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            status, answer = 400, {"error": "invalid request"}
+        self.send(status, json.dumps(answer), "application/json")
+
+
+if __name__ == "__main__":
+    write_lists()
+    threading.Thread(target=forever, args=(CHECK_S, check_people, clean_up), daemon=True).start()
+    threading.Thread(target=forever, args=(WRITE_S, write_lists), daemon=True).start()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("ENROLL_PORT", 7100))), Handler)
+    server.serve_forever()
