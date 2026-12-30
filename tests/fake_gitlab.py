@@ -113,9 +113,9 @@ class Gateway:
         return set(self.list("routes")["routes"].values())
 
     def admin(self, *args, ss="", script=f"{GATEWAY}/relay-admin"):
-        """relay-admin with a harmless `ss` that knows no tunnels, or prints what the test wants."""
+        """relay-admin with a harmless `ss` that knows no tunnels, or does what the test wants."""
         with open(self.etc + "/ss", "w") as f:
-            f.write(f"#!/bin/sh\n{ss}\n")
+            f.write(f"#!/bin/sh\n{ss or 'echo LISTEN 0 128 0.0.0.0:22 0.0.0.0:*'}\n")
         os.chmod(self.etc + "/ss", 0o755)
         return subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True,
                               env={"DATA_DIR": self.data, "ETC_DIR": self.etc, "PATH": self.etc + ":" + os.environ["PATH"]})

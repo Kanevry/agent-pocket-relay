@@ -132,11 +132,13 @@ def print_person(args):
 
 
 def connected(ports):
-    """Ports from this set with an open connection, whoever holds it."""
-    result = run("ss", "-Htn", "state", "established")
-    if result.returncode:
-        raise OSError("ss failed")
-    return {int(p) for p in re.findall(r"127\.0\.0\.1:(2\d{4})\b", result.stdout)} & ports
+    """Ports from this set that are open or have an open connection, whoever holds it. Seeing nothing at all is an error:
+    something always listens on a server, at least nginx or sshd."""
+    result = run("ss", "-Htna")
+    lines = [line for line in result.stdout.splitlines() if line.startswith(("LISTEN ", "ESTAB "))]
+    if result.returncode or not any(line.startswith("LISTEN ") for line in lines):
+        raise OSError("ss shows nothing")
+    return {int(p) for p in re.findall(r"127\.0\.0\.1:(2\d{4})\b", "\n".join(lines))} & ports
 
 
 STOP_ALL = "Stop everything with: systemctl stop relay-sshd relay-broker"
@@ -156,13 +158,20 @@ def block(args):
             if p not in ports:
                 mark(p)
                 ports.add(p)
-        up = {p: pids for p, pids in listeners().items() if p in ports}
-        for p, pids in up.items():
-            end_tunnel(p, pids)
-        quiet = 0 if up or connected(ports) else quiet + 1
+        try:
+            up = {p: pids for p, pids in listeners().items() if p in ports}
+            for p, pids in up.items():
+                end_tunnel(p, pids)
+            quiet = 0 if up or connected(ports) else quiet + 1
+        except OSError as e:
+            quiet, blind = 0, f"it cannot be checked whether anything is still connected ({e})"
+        else:
+            blind = ""
         if quiet == 3:
             break
         time.sleep(0.5)
+    if quiet < 3 and blind:
+        fail(f"NOT DONE: marked as blocked ({' '.join(map(str, sorted(ports)))}), but {blind}. {STOP_ALL}")
     if quiet < 3:
         fail(f"NOT DONE: marked as blocked ({' '.join(map(str, sorted(ports)))}), but something is still connected. {STOP_ALL}")
     if found is None:

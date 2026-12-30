@@ -87,6 +87,7 @@ write(config, read(config).replace("AllowUsers relay-tunnel", f"AllowUsers {user
 
 # `ss` and `systemctl` do not exist everywhere. These stand-ins only know what the test needs.
 write(tmp + "/bin/ss", f"""#!/bin/sh
+echo 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*'  # a real server always has one
 exec {sys.executable} -c 'import os, re, subprocess
 out = subprocess.run(["lsof", "-nP", "-iTCP@127.0.0.1:" + open("{tmp}/ports").read(), "-sTCP:LISTEN", "-Fpn"], capture_output=True, text=True).stdout
 for line in out.splitlines():

@@ -25,7 +25,7 @@ No access to the computer? `sudo relay-block PORT` on the gateway. That cuts off
 1. Mode `gitlab`: remove the person from the group. All their computers are cut off after about a minute.
 2. `sudo relay-block PORT` with any port of that person, an old one is fine. It cuts off **all their computers** and keeps them from enrolling, then checks that nothing is connected any more.
    **Read what it says.** Only `blocked: … Checked: nothing is connected` is success. `NOT DONE` or `NOBODY WAS BLOCKED` is an error (exit code 1): do what the message says, or pull the emergency brake.
-3. Somebody who stays: once their GitLab sessions are ended and the password is changed, `sudo relay-admin unblock PORT --person-only`. They may enrol a new computer; all blocked ones stay blocked. Take back each of their other computers with `sudo relay-admin unblock PORT`, after looking at `relay-admin list`: is there one they do not know?
+3. Somebody who stays: once their GitLab sessions are ended and the password is changed, `sudo systemctl restart relay-enroll` (voids codes that are still open), then `sudo relay-admin unblock PORT --person-only`. They may enrol a new computer; all blocked ones stay blocked. Take back each of their other computers with `sudo relay-admin unblock PORT`, after looking at `relay-admin list`: is there one they do not know?
 
 The port that was named is blocked even if the database is damaged. The person's other computers are found through the database.
 In mode `code`, a person is the name you gave with `invite`. Without a name everybody is `owner`, and a block takes them all.
@@ -91,13 +91,20 @@ From another machine, every few minutes: `https://<gateway>/a/health` answers `o
 
 ## Back up
 
-Without a backup everybody enrols again, and blocks on people are lost (blocked computers are kept in `/etc/relay/blocked`). The service stops for a second, tunnels stay up:
+Without `relay.db` everybody enrols again and **all blocks lose their meaning**: port numbers start again, so old markers in `/etc/relay/blocked` would hit the wrong computers. Keep both together, or empty both. The service stops for a second, tunnels stay up:
 
 ```bash
 sudo sh -c 'umask 077; systemctl stop relay-enroll; tar -C / -czf /root/relay-backup.tar.gz var/lib/relay etc/relay; systemctl start relay-enroll'
 ```
 
-Copy whole directories, never `relay.db` alone: SQLite keeps recent entries in `relay.db-wal`. The backup contains names, private keys and the GitLab token. To restore: stop `relay-enroll`, unpack with `sudo tar -C / -xzpf`, start it again. Old lists in it have expired by themselves.
+Copy whole directories, never `relay.db` alone: SQLite keeps recent entries in `relay.db-wal`. The backup contains names, private keys and the GitLab token. Old lists in it have expired by themselves.
+
+To restore, move the current state away first, otherwise a newer `relay.db-wal` survives and mixes with the old database:
+
+```bash
+sudo sh -c 'systemctl stop relay-enroll; umask 077; mkdir /root/relay-before; mv /var/lib/relay/relay.db* /etc/relay/blocked /root/relay-before/
+tar -C / -xzpf /root/relay-backup.tar.gz; systemctl start relay-enroll'
+```
 
 ## Uninstall
 

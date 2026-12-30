@@ -89,10 +89,14 @@ def test_stolen_laptop():
 
     result = g.admin("block", "25555")
     ok("a port nobody has: error, and no claim that anybody was blocked", result.returncode != 0 and "NOBODY" in result.stderr and not result.stdout and "25555" not in os.listdir(g.etc + "/blocked"))
-    with open(g.etc + "/ss.real", "w") as f:
-        f.write(f"ESTAB 0 0 127.0.0.1:{other} 127.0.0.1:40000\n")
-    result = g.admin("block", str(other), ss=f"cat {g.etc}/ss.real")
-    ok("a connection that stays open: error, no success message", result.returncode != 0 and "NOT DONE" in result.stderr and not result.stdout)
+    alive = "echo 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*'"
+    for what, ss in (("no tunnel, but a connection that stays open", f"{alive}; [ $1 = -Hltnp ] || echo 'ESTAB 0 0 127.0.0.1:{other} 127.0.0.1:40000 '"),
+                     ("a tunnel that only the second look shows", f"{alive}; [ $1 = -Hltnp ] || echo 'LISTEN 0 128 127.0.0.1:{other} 0.0.0.0:*'"),
+                     ("ss prints nothing at all", ":"), ("ss prints nothing at the second look", f"[ $1 = -Hltnp ] && {alive}; :"),
+                     ("ss fails", "exit 1"), ("ss prints something else", "echo hello")):
+        result = g.admin("block", str(other), ss=ss)
+        ok(f"block, {what}: error, no success message", result.returncode == 1 and "NOT DONE" in result.stderr and not result.stdout
+           and str(other) in os.listdir(g.etc + "/blocked"))
     g.admin("unblock", str(other))
     stop(g.process)
     os.rename(g.data + "/relay.db", g.data + "/gone")
@@ -214,4 +218,4 @@ try:
         fake.update(member=200, cut=(), refuse=(), user={}, state="active", nonce=None)
 finally:
     stop(*(g.process for g in gateways))
-ok.finish(43)
+ok.finish(48)
