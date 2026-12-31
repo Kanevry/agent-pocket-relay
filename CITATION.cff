@@ -3,7 +3,7 @@ message: If you use this software, you can cite it as below.
 title: agent-pocket-relay
 abstract: Self-hosted gateway that lets a phone reach coding-agent tools on your own computer, without a VPN or a third-party relay.
 type: software
-version: 0.1.0
+version: 0.2.0
 authors:
   - given-names: Bernhard
     family-names: Götzendorfer
