@@ -126,9 +126,9 @@ Details and limits: [threat model](docs/threat-model.md).
 
 | | |
 |---|---|
-| Tried for real | A first version of this design with Orca, two small Ubuntu VMs, one Mac and one iPhone with the regular store app |
-| Automated tests | Broker, enrolment and the whole chain on one machine, against a fake Orca and a fake GitLab |
-| Not tested yet | The packaged installer on a server that stays in use (it runs on a fresh Ubuntu 24.04 machine in CI: install, enrol, tunnel, block, uninstall), Android, Windows, many computers at once, a deliberately malicious gateway with the macOS client, other tools |
+| Tried for real | Version 0.1.0 with Orca: installed on an Ubuntu server that stays in use, with one Mac and one iPhone paired through it. Before that, one short trial of the macOS client against a test gateway: messages in the older protocol or in the wrong format, sent past the gateway's own checks, were refused by the filter on the Mac. Killed on purpose, it came back by itself, and the older protocol still did not get through |
+| Automated tests | Broker, enrolment and the whole chain on one machine, against a fake Orca and a fake GitLab. The installer on a fresh Ubuntu 24.04 machine: install, enrol, tunnel, block, uninstall. The macOS client with stand-ins for macOS and Orca, and its filter, compared with the broker in fixed and random cases |
+| Not tested yet | Weeks of continuous use, the window of the macOS app, the macOS client after sleep, after a restart of the Mac or when Orca changes its port, a malicious gateway trying to break out of the SSH connection of the macOS client, Android, Windows, many computers at once, other tools |
 
 **T3 Code and similar tools:** the pattern is meant for them too, but they are not tested yet. Reports welcome. T3 Code already offers [its own remote access](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md), including LAN, Tailscale and SSH. This gateway forwards only WebSocket connections, always to the path `/`. Tools that also need web pages or an HTTP API will not work as is.
 

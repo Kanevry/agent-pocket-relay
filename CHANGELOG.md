@@ -1,8 +1,16 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## Unreleased
 
-First version. **Early.** An earlier build of this design was tried on two small Ubuntu VMs, with one Mac and one iPhone (Orca 1.4.328, iPhone app 0.0.84). The code in this repository was rewritten since then and is covered by automated tests on one machine. The installer runs on a fresh Ubuntu 24.04 machine in CI, but not yet on a server that stays in use.
+Documentation only, no change to the code.
+
+- What has been tried for real since 0.1.0, and what is still untested
+- Threat model: the older protocol is ruled out with `orca`, not with `websocket`
+- Operations: only with `AUTH_MODE=gitlab` does a restart of `relay-enroll` cut everybody
+
+## 0.1.0 (2026-12-30)
+
+First version. **Early.** An earlier build of this design was tried on two small Ubuntu VMs, with one Mac and one iPhone (Orca 1.4.328, iPhone app 0.0.84). The code in this repository was rewritten since then and is covered by automated tests on one machine. The installer runs on a fresh Ubuntu 24.04 machine in CI. When this version was tagged, it had not yet been used on a server that stays in use.
 
 - Gateway for Ubuntu 24.04: `install.sh` with plan, `--check` and `--uninstall`
 - Enrolment through a GitLab group or with one-time codes
