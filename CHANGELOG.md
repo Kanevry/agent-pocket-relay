@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-31)
 
 - New pages for signing in: English and German, light and dark, a button that copies the code. The policy against scripts is as strict as before; only the page with the code allows one fixed script, by its hash
 - Optional name, colours, contact and logo of the operator in `/etc/relay/branding`, checked strictly. If something is wrong with them, the page stays neutral and enrolment goes on
