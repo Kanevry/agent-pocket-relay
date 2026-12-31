@@ -139,7 +139,7 @@ def finish(r, code, **more):
     return status, json.loads(body)
 
 
-def browser(r, cookie=True, state=None):
+def browser(r, cookie=True, state=None, **more):
     """Sign in as the fake person: page with the warning, GitLab, page with the code. Returns (status, code or None)."""
     _, _, headers = http_call(f"/a/k/{r['request']}")
     _, _, headers = http_call(f"/a/k/{r['request']}/continue", Cookie=(headers["Set-Cookie"] or "").split(";")[0])
@@ -147,10 +147,10 @@ def browser(r, cookie=True, state=None):
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(headers["Location"]).query))
     if fake["nonce"] != "wrong":
         fake["nonce"] = q["nonce"]
-    status, text, _ = http_call("/a/callback?" + urllib.parse.urlencode({"code": "c", "state": state or q["state"]}),
-                                **({"Cookie": headers["Set-Cookie"].split(";")[0]} if cookie else {}))
+    status, text, browser.headers = http_call("/a/callback?" + urllib.parse.urlencode({"code": "c", "state": state or q["state"]}),
+                                **({"Cookie": headers["Set-Cookie"].split(";")[0]} if cookie else {}), **more)
     fake["nonce"] = None
-    m = re.search(r"class=c>(\d{4}) (\d{4})<", text)
+    m = re.search(r"<p class=code [^>]*><span>(\d{4})</span> <span>(\d{4})</span>", text)
     browser.page = text
     return status, m and m[1] + m[2]
 

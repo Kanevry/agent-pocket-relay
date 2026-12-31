@@ -57,9 +57,17 @@ G=(DOMAIN=new.example.org AUTH_MODE=gitlab GITLAB_URL=https://gitlab.example.org
 config "${G[@]}"; echo first > "$T/token"; touch -t 202001010000 "$T/token"; run --yes; [ "$(cat "$R/etc/relay/gitlab-token")" = first ]; ok "GitLab token is stored" $?
 echo renewed > "$R/etc/relay/gitlab-token"; run --yes; [ "$(cat "$R/etc/relay/gitlab-token")" = renewed ]; ok "a forgotten old file does not replace a renewed token" $?
 
+B="$R/etc/relay/branding"; mkdir -p "$B"; chmod 755 "$B"; echo '{"name": "Our relay"}' > "$B/branding.json"; chmod 644 "$B/branding.json"
+run --check; said "ok .*branding: accepted"; ok "--check: branding is accepted" $?
+chmod 600 "$B/branding.json"; run --check; said "note .*branding .*for the service"; ok "--check: says that the service cannot read the branding" $?
+echo '{"nam": "x"}' > "$B/branding.json"; run --check; said "note .*branding .*unknown key" && ! said "FAIL .*branding"; ok "--check: says why the branding is refused, as a note: the gateway works" $?
+echo '# changed' >> "$T/server/gateway/pages.py"; run --yes; restarted relay-enroll && ! restarted relay-broker; ok "new pages restart the enrolment service only" $?
+said "note .*branding .*unknown key" && ! said "FAIL .*branding"; ok "an update with a broken branding does not fail because of it" $?
+[ -f "$B/branding.json" ]; ok "an update leaves the branding alone" $?
+
 touch "$R/var/lib/relay/relay.db"
 run --uninstall; [ -f "$R/opt/relay/broker.py" ]; ok "uninstall without --yes changes nothing" $?
 run --uninstall --yes; [ ! -e "$R/opt/relay" ] && [ ! -e "$R/usr/local/sbin/relay-block" ] && [ -f "$R/etc/relay/ssh/host_ca" ] && [ -f "$R/var/lib/relay/relay.db" ]; ok "uninstall removes programs, keeps data" $?
 run --uninstall --purge --yes; [ ! -e "$R/etc/relay" ] && [ ! -e "$R/var/lib/relay" ]; ok "a later --purge still removes keys, token and database" $?
-expected=21   # a fixed number, so that a check that no longer runs is noticed
+expected=27   # a fixed number, so that a check that no longer runs is noticed
 echo "$((n - failed)) of $n passed"; [ "$n" = "$expected" ] || { echo "FAIL  $expected checks expected"; exit 1; }; exit "$((failed > 0))"

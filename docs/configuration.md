@@ -39,6 +39,32 @@ Fixed on purpose: lists expire after 3 minutes, enforcer and broker check every 
 
 Other identity providers, GitHub for example, are not supported yet.
 
+## Your own name, colours and logo
+
+Optional, only for the pages people see while they sign in with GitLab. Two files in `/etc/relay/branding`, each may be missing:
+
+```bash
+sudo install -d -m 755 /etc/relay/branding
+sudo install -m 644 branding.json logo.svg /etc/relay/branding/
+sudo ./install.sh --check               # says "branding: accepted", or in a note what is wrong
+sudo systemctl restart relay-enroll     # cuts everybody for up to about 35 seconds, pick a quiet moment
+```
+
+```json
+{
+  "name": "Example Relay",
+  "background": "#ffffff", "text": "#1c1c1e", "accent": "#0b57d0", "accent_text": "#ffffff",
+  "background_dark": "#161618", "text_dark": "#f2f2f4", "accent_dark": "#0b57d0", "accent_dark_text": "#ffffff",
+  "contact": {"en": "Ask the team on the second floor.", "de": "Frag das Team im zweiten Stock."}
+}
+```
+
+- **Colours:** all eight or none, as `#rrggbb`. Text needs a contrast of at least 4.5. `logo_color` and `logo_color_dark` are optional.
+- **Logo:** an SVG of at most 20 KB made of plain shapes (`path`, `rect`, `circle`, `ellipse`, `polygon`, `g`), with a `viewBox`. No text, gradients, styles or links. Shapes without a `fill` take `logo_color`, `currentColor` is the colour of the text.
+- **If anything is wrong,** the page stays neutral, the reason is in `journalctl -u relay-enroll`, and people can still enrol.
+- Name and logo are visible to everybody who opens a page under `/a/`, also without an account.
+- The warnings and the code cannot be changed. The language follows the browser: German or English.
+
 ## nginx capacity
 
 A phone and a tunnel each take several of nginx's connections. Ubuntu's stock limit (`worker_connections 768` per worker) is enough for a small group. For many users raise it in `/etc/nginx/nginx.conf`; the installer does not touch that file.

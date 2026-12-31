@@ -133,6 +133,7 @@ render() {
 
   put gateway/broker.py /opt/relay/broker.py
   put gateway/enroll.py /opt/relay/enroll.py
+  put gateway/pages.py /opt/relay/pages.py
   put gateway/relay-keys /opt/relay/relay-keys 755
   put gateway/relay-admin /usr/local/sbin/relay-admin 755
   put gateway/relay-admin /usr/local/sbin/relay-block 755
@@ -281,7 +282,7 @@ apply() {
     if copy "$f"; then
       case "$f" in
         */systemd/*) dirty=1; s=$(basename "$f" .service); restart="$restart $s " ;;
-        */enroll.*) restart="$restart relay-enroll " ;;
+        */enroll.*|*/pages.py) restart="$restart relay-enroll " ;;
         */broker.*) restart="$restart relay-broker " ;;
         */relay-admin) restart="$restart relay-enforcer " ;;
         */sshd_config) restart="$restart relay-sshd " ;;
@@ -353,6 +354,9 @@ sys.exit(not all(json.load(open(f"/var/lib/relay/{n}.json"))["valid_until"] > ti
   result $rc "lists of valid computers are fresh"
   rc=0; /usr/sbin/sshd -t -f /etc/relay/sshd_config 2>/dev/null || rc=1; result $rc "sshd accepts its configuration"
   rc=0; opt_is_safe || rc=1; result $rc "only root can write to /opt (sshd insists on it)"
+  if [ -e /etc/relay/branding ]; then rc=0; out=$(python3 -I /opt/relay/pages.py /etc/relay/branding 2>&1) || rc=1
+    if [ $rc = 0 ]; then result 0 "branding: accepted"; else say " note the branding is not used, the page stays neutral: ${out##*$'\n'}"; fi   # the gateway works all the same
+  fi
   if [ -f /etc/relay/ssh/host_ca ]; then say " note the private key of the host CA is on this server. Better: move it away, see docs/operations.md"; fi
   return "$FAILED"
 }
@@ -375,7 +379,7 @@ uninstall() {
   if [ -z "$YES" ]; then
     say "Would stop and disable: $SERVICES"; say "Would delete:"; cat /etc/relay/manifest
     if [ -n "$PURGE" ]; then say "/etc/relay (host CA, token), /var/lib/relay (enrolments), users relay and relay-tunnel"
-    else say "Would keep: /etc/relay/ssh, /etc/relay/blocked, /etc/relay/gitlab-token, /var/lib/relay"; fi
+    else say "Would keep: /etc/relay/ssh, /etc/relay/blocked, /etc/relay/branding, /etc/relay/gitlab-token, /var/lib/relay"; fi
     say "Would keep: packages and the Let's Encrypt certificate"; say; say "Nothing changed. Add --yes to do it."; return
   fi
   # shellcheck disable=SC2086  # a list of service names

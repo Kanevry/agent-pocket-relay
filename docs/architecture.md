@@ -31,7 +31,7 @@ Inside the gateway everything except 443 and 80 listens on `127.0.0.1`.
 | nginx, stream | One port for TLS and SSH, because many networks only allow 443. Limits connections per address. | `templates/nginx-stream.conf` |
 | nginx, https | Ends TLS. Lets through secret paths with a WebSocket upgrade, and enrolment. Everything else is 404. | `templates/nginx-https.conf` |
 | broker | Maps the secret path to one tunnel port, checks messages according to `PROFILE`, cuts open connections when a route ends. | `gateway/broker.py` |
-| enrolment | Ties a computer's SSH key to a person, issues path and port, writes the lists of what is valid. | `gateway/enroll.py` |
+| enrolment | Ties a computer's SSH key to a person, issues path and port, writes the lists of what is valid. | `gateway/enroll.py`, its pages in `gateway/pages.py` |
 | tunnel sshd | A separate sshd for one user without a shell. Asks `relay-keys` which single port a key may open. | `templates/sshd_config` |
 | enforcer | Every 3 seconds: ends tunnels whose port is not valid any more. | `relay-admin enforce` |
 

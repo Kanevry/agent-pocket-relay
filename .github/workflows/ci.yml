@@ -19,6 +19,7 @@ jobs:
       - run: tests/test_install.sh
       - run: tests/test_install_run.sh
       - run: python3 tests/test_broker.py
+      - run: python3 tests/test_pages.py
       - run: python3 tests/test_enroll.py
       - run: python3 tests/test_revocation.py
       - run: python3 tests/test_end_to_end.py

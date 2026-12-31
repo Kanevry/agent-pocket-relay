@@ -22,6 +22,7 @@ Never switch off host key or certificate checks to make an error go away.
 | `server/config.example.env` | Settings, with comments |
 | `server/gateway/broker.py` | Secret address to computer, first-message check |
 | `server/gateway/enroll.py` | Who may connect a computer: GitLab or one-time code |
+| `server/gateway/pages.py` | What the browser shows meanwhile, and the strict check of name, colours and logo |
 | `server/gateway/relay-admin` | Operator commands: list, invite, block, unblock |
 | `server/gateway/relay-keys` | Tells sshd which key may open which port |
 | `server/templates/` | nginx, sshd and systemd files |

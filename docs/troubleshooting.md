@@ -77,6 +77,10 @@ Do not switch to `PROFILE=websocket` for this. That turns off the whole check.
 | Everybody has to enrol again | `AUTH_MODE` or `GITLAB_URL` was changed |
 | This enrolment has expired, in the browser | 10 minutes are over, or the link was used already. Start again on the computer. |
 
+**The page looks plain although there is a logo:** `sudo ./install.sh --check` says what is wrong with the files in `/etc/relay/branding`. After a correction: `sudo systemctl restart relay-enroll`.
+
+**"GitLab did not answer":** the account is not refused. GitLab was silent when the gateway asked. Try again in a few minutes, and look at `journalctl -u relay-enroll`.
+
 ## Installer
 
 | Message | What to do |

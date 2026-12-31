@@ -177,7 +177,7 @@ def test_lesser():
     status, text, headers = http_call(f"/a/k/{r['request']}/continue")
     ok("a link that skips the warning leads to the warning", status == 200 and "Did you just start this yourself" in text)
     browser(new(3))
-    ok("the page with the code warns as well", "Only if you started this" in browser.page)
+    ok("the page with the code warns as well", "only if you started this" in browser.page)
 
     routes = tempfile.mkdtemp()
     with open(routes + "/keys.json", "w") as f:
@@ -198,6 +198,7 @@ def test_account_rules():
             fake["user"] = user
             status, code = browser(new(2))
             ok(f"rules, {what}: {problem}: refused", status == 403 and not code)
+            ok(f"rules, {what}: {problem}: named on the page", {"external": "External accounts"}.get(problem, "two-factor authentication") in browser.page)
     gateway(REQUIRE_2FA="yes", DENY_EXTERNAL="yes")
     revoked.clear()
     good = {"two_factor_enabled": True, "external": False}
@@ -212,6 +213,12 @@ def test_account_rules():
         status, code = browser(new(2))
         ok(f"rules on: {what}: refused", status == 403 and not code)
     ok("rules on: token is revoked after a refusal, too", len(revoked) == 8)
+    fake.update(user={**good, "two_factor_enabled": False}, member=404)
+    status, code = browser(new(2))
+    ok("rules on: no second factor and not a member: refused, second factor named first", status == 403 and not code and "two-factor authentication" in browser.page)
+    fake.update(user=good, member=404)
+    ok("rules on: only not a member: refused", browser(new(2)) == (403, None) and "not enabled yet" in browser.page)
+    fake.update(member=200)
     fake["user"] = {}
 
 
@@ -224,4 +231,4 @@ try:
         fake.update(member=200, cut=(), refuse=(), user={}, state="active", nonce=None)
 finally:
     stop(*(g.process for g in gateways))
-ok.finish(52)
+ok.finish(58)

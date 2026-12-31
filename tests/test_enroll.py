@@ -31,12 +31,14 @@ def test_gitlab(g):
     for what, name, value, expected in [
             ("not in the group", "direct", ["example"], 403), ("no groups at all", "direct", None, 403),
             ("blocked account", "state", "blocked", 403), ("member list says no", "member", 404, 403),
-            ("membership has ended", "expires", "2020-01-01", 403), ("GitLab fails during sign-in", "member", 500, 403),
+            ("membership has ended", "expires", "2020-01-01", 403), ("GitLab fails during sign-in", "member", 500, 503),
             ("other application", "aud", "other", 502), ("other issuer", "iss", "http://evil.example", 502), ("wrong nonce", "nonce", "wrong", 502)]:
         before, fake[name] = fake[name], value
         r = new(2)
         status, code = browser(r)
         fake[name] = before
+        if status in (403, 503):   # the page must give the real reason: an outage is not a missing permission
+            ok(f"reason on the page: {what}", ("GitLab did not answer" if status == 503 else "not enabled yet") in browser.page)
         ok(f"refused: {what}", status == expected and not code and finish(r, "1")[0] in (403, 409))
     fake["sub"] = 8
     status, _ = enrol(1)
@@ -49,6 +51,10 @@ def test_gitlab(g):
     r = new(2)
     browser(r)
     ok("five wrong codes, then it is over", [finish(r, "1")[0] for _ in range(6)] == [403] * 5 + [429])
+    ok("page with the code: only there a script, and only this one", "script-src 'sha256-" in browser.headers["Content-Security-Policy"] and browser.page.count("<script") == 1)
+    status, page, headers = http_call("/a/k/" + new(3)["request"], **{"Accept-Language": "de-AT,de;q=0.9"})
+    ok("every other page: no script, policy as before, German on request", status == 200 and headers["Content-Security-Policy"] == "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" and "<script" not in page and "<html lang=de>" in page)
+    ok("answers without a page keep the strict policy", "script-src" not in http_call("/a/health")[2]["Content-Security-Policy"])
     ok("computer name is harmless in the page", "<script" not in http_call("/a/k/" + new(3, "<script>x")["request"])[1])
     ok("broken requests: 400", [http_call("/a/new", d)[0] for d in ({}, {"key": "ssh-rsa A", "name": "x"}, [])] == [400] * 3)
     ok("client configuration", http_call("/a/client-config")[1] == "GATEWAY=127.0.0.1\nHOST_CA=ssh-ed25519 AAAAfake\nPROFILE=orca\n")
@@ -112,6 +118,18 @@ def test_gitlab(g):
     ok("old enrolments are deleted", f"{r['port']} " not in g.admin("list").stdout)
 
 
+def test_branding(g):
+    """The service starts and enrols whatever is in the branding directory."""
+    os.mkdir(g.etc + "/branding")
+    colours = '"background":"#ffffff","text":"#000000","accent":"#0b57d0","accent_text":"#ffffff","background_dark":"#000000","text_dark":"#ffffff","accent_dark":"#0b57d0","accent_dark_text":"#ffffff"'
+    for what, content, wanted in (("good", '{"name": "Our relay", %s}' % colours, "Our relay</title>"), ("broken", '{"name": ', "Relay</title>"), ("harmful", '{"name": "x", "accent": "</style><script>"}', "Relay</title>")):
+        g.write("branding/branding.json", content)
+        g.start(BRANDING_DIR=g.etc + "/branding")
+        r = new(4)
+        status, code = browser(r)
+        ok(f"branding {what}: page as expected, enrolment works", status == 200 and wanted in browser.page and browser.page.count("<script") == 1 and finish(r, code)[0] == 200)
+
+
 def test_code(g):
     g.start(MACHINES_PER_PERSON=2)
     r = new()
@@ -136,8 +154,9 @@ def test_code(g):
 gateways = Gateway("gitlab"), Gateway("code")
 try:
     test_gitlab(gateways[0])
+    test_branding(gateways[0])
     stop(gateways[0].process)
     test_code(gateways[1])
 finally:
     stop(*(g.process for g in gateways))
-ok.finish(65)
+ok.finish(77)

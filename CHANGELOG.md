@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-Documentation only, no change to the code.
-
+- New pages for signing in: English and German, light and dark, a button that copies the code. The policy against scripts is as strict as before; only the page with the code allows one fixed script, by its hash
+- Optional name, colours, contact and logo of the operator in `/etc/relay/branding`, checked strictly. If something is wrong with them, the page stays neutral and enrolment goes on
+- The page names the real reason of a refusal: "GitLab did not answer" is no longer shown as "not enabled", and a missing second factor is named first
 - What has been tried for real since 0.1.0, and what is still untested
 - Threat model: the older protocol is ruled out with `orca`, not with `websocket`
 - Operations: only with `AUTH_MODE=gitlab` does a restart of `relay-enroll` cut everybody

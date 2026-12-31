@@ -45,6 +45,12 @@ On a Mac, the client checks the same once more: its tunnel does not lead to Orca
 
 On your own network, without a gateway in between, Orca decides for itself. For the most careful start, pair the phone for the first time on a network you trust, then once more through the gateway.
 
+## The pages in the browser
+
+Nothing is loaded from anywhere, and the browser is told to refuse scripts. The only exception is the page with the code: it allows one fixed script for the copy button, by its hash. The script is the same for everybody and contains no value.
+
+**The code is what a phisher wants:** somebody sends you a link for *their* computer and asks for the code you see. A copy button makes passing it on a little easier than typing eight digits. That is why the warning stands directly above the button, and the code works once, for ten minutes at most, and only together with the request it belongs to. It does not stop somebody who ignores both warnings.
+
 ## Known limits
 
 - **One server.** If it is down, nobody gets in from outside. Work at the desk goes on.

@@ -17,7 +17,6 @@ hangs. Secret paths are stored as hashes, personal tokens not at all. Standard l
 import base64
 import hashlib
 import hmac
-import html
 import http.client
 import http.server
 import json
@@ -25,17 +24,23 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out. Only root can write there
+import pages  # noqa: E402
+
 ORIGIN = os.environ["ORIGIN"]
 MODE = os.environ["AUTH_MODE"]
 PROFILE = os.environ.get("PROFILE", "orca")
 DATA = os.environ.get("DATA_DIR", "/var/lib/relay")
 BLOCKED = os.environ.get("BLOCKED_DIR", "/etc/relay/blocked")
+BRANDING = os.environ.get("BRANDING_DIR", "/etc/relay/branding")
 CA_FILE = os.environ.get("HOST_CA_FILE", "/etc/relay/ssh/host_ca.pub")
 CHECK_S = int(os.environ.get("CHECK_S", 60))
 GRACE_S = int(os.environ.get("GRACE_S", 1800))
@@ -124,7 +129,7 @@ class GitLab:
             "code_challenge": challenge})
 
     def person(self, code, r):
-        """Exchange the code. Returns (subject, name, reason to refuse or None)."""
+        """Exchange the code. Returns (subject, name, reason to refuse or None). Reasons are keys of pages.TEXTS."""
         body = urllib.parse.urlencode({"grant_type": "authorization_code", "client_id": self.client, "code": code,
                                        "redirect_uri": ORIGIN + "/a/callback", "code_verifier": r["verifier"]}).encode()
         with http_client.open(urllib.request.Request(self.url + "/oauth/token", body), timeout=15) as answer:
@@ -140,8 +145,10 @@ class GitLab:
         subject, refusal = f"gitlab:{self.url}:{number}", None
         if REQUIRE_2FA or DENY_EXTERNAL:
             refusal = self.account_problem(tokens["access_token"], number)
-        if self.group not in (c.get("groups_direct") or []) or self.check(subject) is not True:
-            refusal = "Your account is not enabled for this relay. Please ask its operator."
+        if refusal is None:  # a problem of the account itself is named first
+            member = self.group in (c.get("groups_direct") or []) and self.check(subject)
+            if member is not True:
+                refusal = "no_answer" if member is None else "not_member"
         return subject, str(c.get("preferred_username") or number), refusal
 
     def account_problem(self, token, number):
@@ -151,14 +158,14 @@ class GitLab:
             with http_client.open(request, timeout=10) as r:
                 user = json.load(r)
             if user.get("id") != number or user.get("state") != "active":
-                return "Your account is not active."
+                return "inactive"
             if REQUIRE_2FA and user.get("two_factor_enabled") is not True:
-                return "Please switch on two-factor authentication in GitLab first."
+                return "two_factor"
             if DENY_EXTERNAL and user.get("external") is not False:
-                return "External accounts are not allowed here."
+                return "external"
             return None
         except NO_ANSWER:
-            return "GitLab did not answer the question about your account. Please try again."
+            return "no_answer"
         finally:
             try:
                 body = urllib.parse.urlencode({"client_id": self.client, "token": token}).encode()
@@ -371,14 +378,9 @@ def leave(d):
     return {"removed": n}
 
 
-PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Relay</title>
-<style>body{font:17px/1.5 system-ui;max-width:34rem;margin:12vh auto;padding:0 1.2rem;color:#1c1c1e;background:#fafafa}
-h1{font-size:1.5rem}b.c{font:600 2.2rem ui-monospace,monospace;letter-spacing:.15em}
-a.k{display:inline-block;background:#111;color:#fff;padding:.7rem 1.2rem;border-radius:.5rem;text-decoration:none}
-@media(prefers-color-scheme:dark){body{color:#eee;background:#161618}a.k{background:#eee;color:#111}}</style>
-<h1>Relay</h1>%s</html>"""
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-           "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"}
+           "Content-Security-Policy": pages.POLICY}
+brand, brand_problem = pages.load_brand(BRANDING)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -396,8 +398,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def page(self, text, status=200, **headers):
-        self.send(status, PAGE % text, **headers)
+    def page(self, page, **headers):
+        status, text, policy = page
+        self.send(status, text, Content_Security_Policy=policy, **headers)
+
+    def message(self, key):
+        url = provider.url + "/-/profile/two_factor_auth" if MODE == "gitlab" else None
+        self.page(pages.message(brand, self.language(), key, url))
+
+    def language(self):
+        return pages.language(self.headers.get("Accept-Language"))
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
@@ -415,13 +425,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.confirm(m[1], bool(m[2]))
             if url.path == "/a/callback":
                 return self.callback(dict(urllib.parse.parse_qsl(url.query)))
-        self.page("<p>Nothing here.</p>", 404)
+        self.message("nothing")
 
     def confirm(self, request_id, go):
         with lock:
             r = requests.get(request_id)
             if not r or r["until"] < time.time() or r["stage"] != "new":
-                return self.page("<p>This enrolment has expired. Please start again on your computer.</p>", 404)
+                return self.message("expired")
             cookie = self.cookie()  # set by the warning below. A link that skips it ends up there
             go = bool(go and cookie and r.get("cookie") and hmac.compare_digest(sha(cookie), r["cookie"]))
             cookie = secrets.token_urlsafe(32)
@@ -433,9 +443,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         set_cookie = f"__Host-v={cookie}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={REQUEST_S}"
         if go:
             return self.send(303, "", Location=location, Set_Cookie=set_cookie)
-        self.page(f"<p>The computer <b>{html.escape(r['name'])}</b> wants to connect to your account.</p>"
-                  "<p>Did you just start this yourself on that computer? If not, close this page.</p>"
-                  f"<p><a class=k href='/a/k/{request_id}/continue'>Yes, sign in with GitLab</a></p>", Set_Cookie=set_cookie)
+        self.page(pages.confirm(brand, self.language(), r["name"], f"/a/k/{request_id}/continue"), Set_Cookie=set_cookie)
 
     def cookie(self):
         m = re.search(r"(?:^|;\s*)__Host-v=([\w-]{43})", self.headers.get("Cookie", ""))
@@ -451,23 +459,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if good:
                 r["stage"] = "checking"
         if not good or "code" not in q:
-            return self.page("<p>This sign-in expired or was cancelled. Please start again on your computer.</p>", 400)
+            return self.message("cancelled")
         try:
             subject, person, refusal = provider.person(q["code"], r)
         except Exception as e:
             r["stage"] = "failed"
             log(f"sign-in failed: {type(e).__name__}")
-            return self.page("<p>Signing in with GitLab did not work. Please start again on your computer.</p>", 502)
+            return self.message("failed")
         if refusal:
             r["stage"] = "failed"
             log(f"sign-in refused: {refusal}")
-            return self.page(f"<p>{refusal}</p>", 403)
+            return self.message(refusal)
         code = f"{secrets.randbelow(10**8):08d}"
         with lock:
             r.update(subject=subject, person=person, code=code, stage="waiting")
-        self.page(f"<p>Signed in. Type this code on <b>{html.escape(r['name'])}</b>:</p>"
-                  f"<p><b class=c>{code[:4]} {code[4:]}</b></p><p><b>Only if you started this yourself, on that computer.</b> "
-                  "Did somebody send you the link, or ask for this code? Then close this page and tell nobody the code.</p>")
+        self.page(pages.show_code(brand, self.language(), r["name"], code))
 
     def do_POST(self):
         action = {"/a/new": new_request, "/a/finish": finish, "/a/leave": leave}.get(self.path)
@@ -486,6 +492,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if brand_problem:
+        log(f"branding is not used, the page stays neutral: {brand_problem}")
     write_lists()
     threading.Thread(target=forever, args=(CHECK_S, check_people, clean_up), daemon=True).start()
     # A thread of its own: asking about many people can take longer than a list is valid if GitLab is slow.

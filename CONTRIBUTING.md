@@ -17,6 +17,7 @@ They use only 127.0.0.1, temporary directories and invented people.
 
 ```bash
 python3 tests/test_broker.py
+python3 tests/test_pages.py         # what the browser shows, branding, the copy button
 python3 tests/test_enroll.py        # about a minute
 python3 tests/test_revocation.py    # who lost access stays out
 python3 tests/test_end_to_end.py    # needs nginx (with stream), sshd and lsof
