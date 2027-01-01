@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (unreleased)
+## 0.2.1 (2027-01-01)
 
 - The installer replaces files in two steps. A full disk or an interruption no longer leaves half of a new version behind; if the disk is full, it stops before anything is replaced and says so
 - After a restart of `relay-enroll`, people are valid again as soon as GitLab has answered, not up to 15 seconds later
