@@ -19,7 +19,7 @@ One file, `server/config.env`: `KEY=value`, no quotes, no spaces. It is read, ne
 | `CHECK_SECONDS` | `60` | How often GitLab is asked who is still a member. Larger: removal takes effect later. |
 | `GRACE_MINUTES` | `30` | How long people stay connected while GitLab does not answer. |
 | `RETENTION_DAYS` | `30` | When ended enrolments are deleted. |
-| `MACHINES_PER_PERSON` | `5` | Computers per person at the same time. |
+| `MACHINES_PER_PERSON` | `5` | Computers per person at the same time. Computers blocked by the operator do not count. |
 | `PHONES_PER_MACHINE` | `10` | Connections per computer at the same time. One phone may use several. |
 | `PHONES_PER_IP`, `TUNNELS_PER_IP` | `50` each | Connections per public address. An office usually shares one: raise both above the number of its phones and computers. |
 | `HELLO_EXTRA_FIELDS` | empty | Fields the Orca app may send in its first message in addition to the known ones, separated by commas. See [troubleshooting](troubleshooting.md#after-an-app-update-nobody-gets-in). |
@@ -47,7 +47,7 @@ Optional, only for the pages people see while they sign in with GitLab. Two file
 sudo install -d -m 755 /etc/relay/branding
 sudo install -m 644 branding.json logo.svg /etc/relay/branding/
 sudo ./install.sh --check               # says "branding: accepted", or in a note what is wrong
-sudo systemctl restart relay-enroll     # cuts everybody for up to about 35 seconds, pick a quiet moment
+sudo systemctl restart relay-enroll     # may cut everybody for up to about 20 seconds
 ```
 
 ```json

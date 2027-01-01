@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1 (unreleased)
+
+- The installer replaces files in two steps. A full disk or an interruption no longer leaves half of a new version behind; if the disk is full, it stops before anything is replaced and says so
+- After a restart of `relay-enroll`, people are valid again as soon as GitLab has answered, not up to 15 seconds later
+- The GitLab token is replaced in the same way. An empty token file, left behind by a full disk, is replaced at the next run
+- If the GitLab application lacks the scope `read_user`, page and log say so
+- Computers blocked by the operator no longer count towards `MACHINES_PER_PERSON`
+- A renewal no longer uses up a port number, and a refusal because of the limit no longer leaves the database locked
+- `relay-block` and the enforcer no longer wait for an `ss` or `ps` that hangs, and trouble with one tunnel no longer protects the others
+- `relay-admin unblock` names the other computers of that person that are valid
+- The logo on the sign-in pages is larger on phones
+- The tests remove their temporary files and end what they started. They only ever delete a directory that they made themselves
+- Please do not run the macOS tests of 0.1.0 and 0.2.0 any more. If a stand-in for a system command cannot be written there, for example because the disk is full, the real command may run instead, and a relay connection that is set up on that Mac could be cut. From this version on, the tests use an invented name for the job and stop before anything is started if a stand-in is missing
+
 ## 0.2.0 (2026-12-31)
 
 - New pages for signing in: English and German, light and dark, a button that copies the code. The policy against scripts is as strict as before; only the page with the code allows one fixed script, by its hash

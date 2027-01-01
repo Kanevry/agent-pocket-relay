@@ -90,6 +90,10 @@ def test_gitlab(g):
     ok("restart without GitLab: nothing is valid", not g.ports())
     fake["member"] = 200
     ok("restart with GitLab: valid again", wait_for(lambda: g.ports() == {20101}, 3))
+    g.start(WRITE_S=60, CHECK_S=60)
+    ok("restart: valid again as soon as GitLab has answered, not at the next round", wait_for(lambda: g.ports() == {20101}, 3))
+    g.start()
+    wait_for(lambda: g.ports() == {20101}, 3)
     start, fake["state"] = time.time(), "blocked"
     ok("account blocked: access gone", wait_for(lambda: not g.ports(), 4))
     print(f"      after {time.time() - start:.1f} s, checking every 1 s")
@@ -159,4 +163,4 @@ try:
     test_code(gateways[1])
 finally:
     stop(*(g.process for g in gateways))
-ok.finish(77)
+ok.finish(78)

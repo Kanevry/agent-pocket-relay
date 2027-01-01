@@ -21,6 +21,7 @@ python3 tests/test_pages.py         # what the browser shows, branding, the copy
 python3 tests/test_enroll.py        # about a minute
 python3 tests/test_revocation.py    # who lost access stays out
 python3 tests/test_end_to_end.py    # needs nginx (with stream), sshd and lsof
+tests/test_tmpdir.sh               # what the other three do without a temporary directory: nothing
 tests/test_install.sh
 tests/test_install_run.sh           # with stand-ins for systemctl, nginx and apt
 tests/test_macos_client.sh          # macOS only
@@ -30,6 +31,8 @@ shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh
 ```
 
 `tests/install-smoke.sh` installs for real. Only on a machine you can throw away.
+
+The macOS tests end what they started and remove their temporary files, also after a failure. `KEEP=yes tests/test_macos_client.sh` keeps the files.
 
 ## Roadmap
 

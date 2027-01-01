@@ -18,7 +18,7 @@ from helper import GATEWAY, free_port, listens, service, stop, wait_for
 GROUP, CLIENT = "example/relay", "app"
 gitlab_port, port = free_port(), free_port()
 GITLAB, ORIGIN = f"http://127.0.0.1:{gitlab_port}", f"http://127.0.0.1:{port}"
-fake = dict(state="active", member=200, group=200, direct=[GROUP], sub=7, nonce=None, aud=CLIENT, iss=GITLAB, expires=None, delay=0, refuse=(), cut=(), user={})
+fake = dict(state="active", member=200, group=200, direct=[GROUP], sub=7, nonce=None, aud=CLIENT, iss=GITLAB, expires=None, delay=0, refuse=(), cut=(), user={}, profile=200, why="insufficient_scope")
 revoked = []
 
 
@@ -36,7 +36,7 @@ class FakeGitLab(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         base = "/api/v4/groups/" + urllib.parse.quote(GROUP, safe="")
         if self.path == "/api/v4/user" and self.headers["Authorization"] == "Bearer personal":
-            return self.answer(200, {"id": fake["sub"], "state": "active", **fake["user"]})
+            return self.answer(fake["profile"], {"id": fake["sub"], "state": "active", **fake["user"]} if fake["profile"] == 200 else {"error": fake["why"]})
         if self.headers["PRIVATE-TOKEN"] != "token":
             return self.answer(401, {})
         time.sleep(fake["delay"])
@@ -112,13 +112,16 @@ class Gateway:
     def ports(self):
         return set(self.list("routes")["routes"].values())
 
-    def admin(self, *args, ss="", script=f"{GATEWAY}/relay-admin"):
+    def admin(self, *args, ss="", script=f"{GATEWAY}/relay-admin", limit=None):
         """relay-admin with a harmless `ss` that knows no tunnels, or does what the test wants."""
         with open(self.etc + "/ss", "w") as f:
             f.write(f"#!/bin/sh\n{ss or 'echo LISTEN 0 128 0.0.0.0:22 0.0.0.0:*'}\n")
         os.chmod(self.etc + "/ss", 0o755)
-        return subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True,
-                              env={"DATA_DIR": self.data, "ETC_DIR": self.etc, "PATH": self.etc + ":" + os.environ["PATH"]})
+        try:
+            return subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True, timeout=limit,
+                                  env={"DATA_DIR": self.data, "ETC_DIR": self.etc, "PATH": self.etc + ":" + os.environ["PATH"]})
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(args, -1, "", "did not end")
 
     def lookup(self, key):
         """What sshd would be told about a key."""
@@ -139,7 +142,7 @@ def finish(r, code, **more):
     return status, json.loads(body)
 
 
-def browser(r, cookie=True, state=None, **more):
+def browser(r, cookie=True, state=None, error=None, **more):
     """Sign in as the fake person: page with the warning, GitLab, page with the code. Returns (status, code or None)."""
     _, _, headers = http_call(f"/a/k/{r['request']}")
     _, _, headers = http_call(f"/a/k/{r['request']}/continue", Cookie=(headers["Set-Cookie"] or "").split(";")[0])
@@ -147,7 +150,7 @@ def browser(r, cookie=True, state=None, **more):
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(headers["Location"]).query))
     if fake["nonce"] != "wrong":
         fake["nonce"] = q["nonce"]
-    status, text, browser.headers = http_call("/a/callback?" + urllib.parse.urlencode({"code": "c", "state": state or q["state"]}),
+    status, text, browser.headers = http_call("/a/callback?" + urllib.parse.urlencode({**({"error": error} if error else {"code": "c"}), "state": state or q["state"]}),
                                 **({"Cookie": headers["Set-Cookie"].split(";")[0]} if cookie else {}), **more)
     fake["nonce"] = None
     m = re.search(r"<p class=code [^>]*><span>(\d{4})</span> <span>(\d{4})</span>", text)

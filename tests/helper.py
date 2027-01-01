@@ -1,18 +1,26 @@
 """Shared by the tests: counting checks, free ports, starting services, a minimal WebSocket peer. Loopback only."""
+import atexit
 import base64
 import json
 import os
 import random
+import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 # POCKET_RELAY_SOURCE: run the tests against another copy, for example an older one that has to fail
 ROOT = os.environ.get("POCKET_RELAY_SOURCE") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GATEWAY = ROOT + "/server/gateway"
+
+# Everything temporary goes into one directory, which disappears at the end. KEEP=yes keeps it for a closer look.
+tempfile.tempdir = tempfile.mkdtemp()
+if os.environ.get("KEEP") != "yes":
+    atexit.register(shutil.rmtree, tempfile.tempdir, ignore_errors=True)
 
 
 class Checks:

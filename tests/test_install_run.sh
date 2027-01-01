@@ -3,13 +3,19 @@
 # stand-ins for systemctl, nginx, apt and the like. Shows the logic, not that Ubuntu plays along (install-smoke.sh does).
 # shellcheck disable=SC2319,SC2016  # stand-ins expand their own variables; $? of a condition is meant
 set -u
-SRC="${POCKET_RELAY_SOURCE:-$(cd "$(dirname "$0")/.." && pwd)}/server"; T=$(cd "$(mktemp -d)" && pwd -P); R="$T/root"; n=0; failed=0
+SRC="${POCKET_RELAY_SOURCE:-$(cd "$(dirname "$0")/.." && pwd)}/server"; n=0; failed=0
+# shellcheck source=/dev/null
+. "$(dirname "$0")/tmpdir.sh" || exit 1   # sets T
+trap end_test EXIT; R="$T/root"
 ok() { n=$((n + 1)); if [ "$2" = 0 ]; then echo " ok   $1"; else echo "FAIL  $1"; failed=$((failed + 1)); fi; }
 mkdir -p "$T/bin" "$R"/{etc/nginx/conf.d,etc/nginx/modules-enabled,etc/systemd/system,run/systemd/system,opt,var/lib/relay,usr/local/sbin}
 cp -R "$SRC" "$T/server"
 sed -E -i.bak -e "s#[\$]STAGE(\"?)/etc/#\$STAGE\1$R/etc/#g" -e "s#(^|[^A-Za-z.\$}/])/(etc|opt|var/lib|usr/local/sbin|run/systemd)/#\1$R/\2/#g" "$T/server/install.sh"
 printf 'ID=ubuntu\nVERSION_ID=24.04\n' > "$R/etc/os-release"
-stub() { { echo '#!/bin/bash'; cat; } > "$T/bin/$1"; chmod 755 "$T/bin/$1"; }
+# If that did not work (disk full), the copy would work on the real /etc and /opt
+if [ ! -s "$T/server/install.sh" ] || grep -qE '(^|[^A-Za-z.$}/])/(etc|opt|var/lib|usr/local/sbin|run/systemd)/' "$T/server/install.sh"; then
+  echo "FAIL  the copy of install.sh still has real system paths. Nothing was started."; exit 1
+fi
 stub systemctl <<S
 echo "\$*" >> "$T/log"; case "\$1" in is-active) exit 0 ;; restart) [ ! -f "$T/restart-fails" ] ;; esac
 S
@@ -18,10 +24,12 @@ stub install <<'S'
 a=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift ;; *) a+=("$1") ;; esac; shift; done; exec /usr/bin/install "${a[@]}"
 S
 stub nginx <<< "[ ! -f '$T/nginx-fails' ]"
+stub mktemp <<< "exec /usr/bin/mktemp -d '$T/tmp.XXXXXX'"   # a run that is killed cannot tidy up
 stub dpkg-query <<< 'printf "install ok installed"'
 stub ss <<< 'exit 0'
 stub curl <<< 'printf ok'
 for c in useradd usermod userdel sleep; do stub "$c" <<< 'exit 0'; done
+need_stubs systemctl id install nginx mktemp dpkg-query ss curl useradd usermod userdel sleep
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=x -keyout "$T/key.pem" -out "$T/cert.pem" 2>/dev/null
 config() { printf '%s\n' "TLS_CERT=$T/cert.pem" "TLS_KEY=$T/key.pem" "$@" > "$T/config.env"; }
 run() { : > "$T/log"; ETC_DIR="$R/etc/relay" PATH="$T/bin:$PATH" /bin/bash "$T/server/install.sh" --config "$T/config.env" "$@" > "$T/out" 2>&1; }
@@ -53,9 +61,48 @@ config DOMAIN=new.example.org PHONES_PER_IP=60; touch "$T/nginx-fails"; run --ye
 grep -q "relay_phones 50;" "$R/etc/nginx/conf.d/relay-https.conf"; ok "nginx refuses: its previous configuration is back" $?
 run --yes; grep -q "relay_phones 60;" "$R/etc/nginx/conf.d/relay-https.conf" && grep -q "^reload nginx" "$T/log"; ok "and the next run applies the new one" $?
 
+# Two steps: everything is written next to the old files first, then renamed
+stub install <<S
+for w in disk-full half stop; do   # each of these files names the target that goes wrong
+  [ -f "$T/\$w" ] || continue; case "\$*" in *"\$(cat "$T/\$w")") ;; *) continue ;; esac
+  case "\$w" in disk-full) exit 1 ;; half) head -c 100 "\${@: -2:1}" > "\${@: -1}"; exit 0 ;; stop) kill -TERM \$PPID; exit 0 ;; esac
+done
+a=(); while [ \$# -gt 0 ]; do case "\$1" in -o|-g) shift ;; *) a+=("\$1") ;; esac; shift; done; exec /usr/bin/install "\${a[@]}"
+S
+stub mv <<S
+if [ -f "$T/killed" ]; then case "\$*" in *"/enroll.py") kill -9 \$PPID; exit 1 ;; esac; fi
+if [ -f "$T/stop-later" ]; then case "\$*" in *"/enroll.py") kill -TERM \$PPID ;; esac; fi; exec /bin/mv "\$@"
+S
+need_stubs install mv
+sums() { (cd "$R" && find . -type f -exec cksum {} + | sort); }
+leftover() { [ -n "$(find "$R" -name '*.relay-new')" ]; }
+for f in enroll.py pages.py relay-admin; do echo '# next version' >> "$T/server/gateway/$f"; done
+same() { sums | cmp -s - "$T/before"; }
+sums > "$T/before"; echo relay-admin.relay-new > "$T/half"; run --yes; rm "$T/half"; said "Is the disk full" && same; ok "a file that is only half written is noticed, nothing is replaced" $?
+sums > "$T/before"; echo relay-admin.relay-new > "$T/stop"; run --yes; rm "$T/stop"; said "STOPPED before any file" && same; ok "stopped from outside while writing: nothing is replaced, nothing is left over" $?
+sums > "$T/before"; echo relay-admin.relay-new > "$T/disk-full"; run --yes; said "Is the disk full"; ok "full disk while writing: the run stops and names it" $?; rm "$T/disk-full"
+same; ok "full disk: no file is replaced and nothing is left over" $?
+said "STOPPED before any file" && ! said "NOT FINISHED" && ! restarted relay-; ok "full disk: says that the gateway runs on, no restart" $?
+run --check; ! said "not finished"; ok "full disk: --check does not speak of an unfinished run" $?
+touch "$T/killed"; run --yes; rm "$T/killed"
+cmp -s "$T/server/gateway/pages.py" "$R/opt/relay/pages.py" && ! cmp -s "$T/server/gateway/enroll.py" "$R/opt/relay/enroll.py"; ok "killed between two files: pages.py is new before enroll.py" $?
+leftover; ok "killed: prepared files are still there" $?
+sed -i.bak '$d' "$T/server/gateway/relay-admin"
+run --yes; restarted relay-enroll && restarted relay-broker && cmp -s "$T/server/gateway/enroll.py" "$R/opt/relay/enroll.py"; ok "the next run finishes the job and restarts everything" $?
+cmp -s "$T/server/gateway/relay-admin" "$R/usr/local/sbin/relay-admin" && ! leftover; ok "a prepared file from the killed run is not used" $?
+echo '# one more version' >> "$T/server/gateway/enroll.py"; touch "$T/stop-later"; run --yes; rm "$T/stop-later"
+said "NOT FINISHED" && ! leftover; x=$?; run --check; said "FAIL .*not finished" && [ "$x" = 0 ]; ok "stopped from outside while replacing: says so, and --check as well" $?
+run --yes; restarted relay-enroll && restarted relay-broker; ok "and the next run restarts everything" $?
+
 G=(DOMAIN=new.example.org AUTH_MODE=gitlab GITLAB_URL=https://gitlab.example.org GITLAB_CLIENT_ID=x GITLAB_GROUP=a "GITLAB_TOKEN_FILE=$T/token")
 config "${G[@]}"; echo first > "$T/token"; touch -t 202001010000 "$T/token"; run --yes; [ "$(cat "$R/etc/relay/gitlab-token")" = first ]; ok "GitLab token is stored" $?
 echo renewed > "$R/etc/relay/gitlab-token"; run --yes; [ "$(cat "$R/etc/relay/gitlab-token")" = renewed ]; ok "a forgotten old file does not replace a renewed token" $?
+K="$R/etc/relay/gitlab-token"; echo newer > "$T/token"; touch -t 202002020000 "$K"
+echo gitlab-token.relay-new > "$T/disk-full"; run --yes; rm "$T/disk-full"; [ "$(cat "$K")" = renewed ] && ! leftover; ok "full disk while storing the token: the old one stays whole" $?
+run --yes; [ "$(cat "$K")" = newer ]; ok "and the next run stores the new one" $?
+: > "$K"; run --yes; [ "$(cat "$K")" = newer ]; ok "an empty token from an earlier version is replaced, however new it is" $?
+config "${G[@]}" MACHINES_PER_PERSON=4; sums > "$T/before"; echo /etc/relay/manifest.relay-new > "$T/disk-full"; run --yes; rm "$T/disk-full"; same; ok "full disk while writing the list of files: nothing is replaced" $?
+config "${G[@]}"
 
 B="$R/etc/relay/branding"; mkdir -p "$B"; chmod 755 "$B"; echo '{"name": "Our relay"}' > "$B/branding.json"; chmod 644 "$B/branding.json"
 run --check; said "ok .*branding: accepted"; ok "--check: branding is accepted" $?
@@ -69,5 +116,5 @@ touch "$R/var/lib/relay/relay.db"
 run --uninstall; [ -f "$R/opt/relay/broker.py" ]; ok "uninstall without --yes changes nothing" $?
 run --uninstall --yes; [ ! -e "$R/opt/relay" ] && [ ! -e "$R/usr/local/sbin/relay-block" ] && [ -f "$R/etc/relay/ssh/host_ca" ] && [ -f "$R/var/lib/relay/relay.db" ]; ok "uninstall removes programs, keeps data" $?
 run --uninstall --purge --yes; [ ! -e "$R/etc/relay" ] && [ ! -e "$R/var/lib/relay" ]; ok "a later --purge still removes keys, token and database" $?
-expected=27   # a fixed number, so that a check that no longer runs is noticed
+expected=43   # a fixed number, so that a check that no longer runs is noticed
 echo "$((n - failed)) of $n passed"; [ "$n" = "$expected" ] || { echo "FAIL  $expected checks expected"; exit 1; }; exit "$((failed > 0))"

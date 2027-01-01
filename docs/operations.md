@@ -25,7 +25,7 @@ No access to the computer? `sudo relay-block PORT` on the gateway. That cuts off
 1. Mode `gitlab`: remove the person from the group. All their computers are cut off after about a minute.
 2. `sudo relay-block PORT` with any port of that person, an old one is fine. It cuts off **all their computers** and keeps them from enrolling, then checks that nothing is connected any more.
    **Read what it says.** Only `blocked: … Checked: nothing is connected` is success. `NOT DONE` or `NOBODY WAS BLOCKED` is an error (exit code 1): do what the message says, or pull the emergency brake.
-3. Somebody who stays: once their GitLab sessions are ended and the password is changed, `sudo systemctl restart relay-enroll`, then `sudo relay-admin unblock PORT --person-only`. They may enrol a new computer; all blocked ones stay blocked. With `AUTH_MODE=gitlab`, the restart voids codes that are still open and cuts everybody for up to about 35 seconds. Codes from `invite` survive it, for 10 minutes at most: in mode `code`, wait that long instead. Take back each of their other computers with `sudo relay-admin unblock PORT`, after looking at `relay-admin list`: is there one they do not know?
+3. Somebody who stays: once their GitLab sessions are ended and the password is changed, `sudo systemctl restart relay-enroll`, then `sudo relay-admin unblock PORT --person-only`. They may enrol a new computer; all blocked ones stay blocked. With `AUTH_MODE=gitlab`, the restart voids codes that are still open and may cut everybody for a moment, up to about 20 seconds. Codes from `invite` survive it, for 10 minutes at most: in mode `code`, wait that long instead. Take back each of their other computers with `sudo relay-admin unblock PORT`, after looking at `relay-admin list`: is there one they do not know?
 
 The port that was named is blocked even if the database is damaged. The person's other computers are found through the database.
 In mode `code`, a person is the name you gave with `invite`. Without a name everybody is `owner`, and a block takes them all.
@@ -52,7 +52,7 @@ sudo ./install.sh             # shows which files would change
 sudo ./install.sh --yes && sudo ./install.sh --check
 ```
 
-Only services whose files changed are restarted. **If a run stops with `NOT FINISHED`**, services may still use the old settings: fix the cause and run it again, it then restarts all of them. `--check` reports this state too. Restarting `relay-broker` cuts phones, restarting `relay-sshd` cuts tunnels; tunnels come back by themselves. After an upgrade of Ubuntu, run it once as well: newer versions of OpenSSH need one more line, which the installer adds.
+Only services whose files changed are restarted. **If a run stops with `NOT FINISHED`**, services may still use the old settings: fix the cause and run it again, it then restarts all of them. `--check` reports this state too. If it says `STOPPED before any file of the gateway was replaced`, for example because the disk is full, the gateway runs on with the old version. Restarting `relay-broker` cuts phones, restarting `relay-sshd` cuts tunnels; tunnels come back by themselves. After an upgrade of Ubuntu, run it once as well: newer versions of OpenSSH need one more line, which the installer adds.
 
 ## Move the host CA off the server
 
@@ -91,7 +91,7 @@ From another machine, every few minutes: `https://<gateway>/a/health` answers `o
 
 ## Back up
 
-Without `relay.db` everybody enrols again and **all blocks lose their meaning**: port numbers start again, so old markers in `/etc/relay/blocked` would hit the wrong computers. Keep both together, or empty both. The service stops for a second. With `AUTH_MODE=gitlab`, the list of valid computers is empty for about 15 seconds after every restart of `relay-enroll`, so **all tunnels and phones are cut**. Computers come back by themselves, up to 20 seconds later. Pick a quiet moment:
+Without `relay.db` everybody enrols again and **all blocks lose their meaning**: port numbers start again, so old markers in `/etc/relay/blocked` would hit the wrong computers. Keep both together, or empty both. The service stops for a second. With `AUTH_MODE=gitlab`, the list of valid computers is empty after every restart of `relay-enroll` until GitLab has answered. If that takes longer than about three seconds, **all tunnels and phones are cut**. Computers come back by themselves, up to 20 seconds later. Pick a quiet moment:
 
 ```bash
 sudo sh -c 'umask 077; systemctl stop relay-enroll; tar -C / -czf /root/relay-backup.tar.gz var/lib/relay etc/relay; systemctl start relay-enroll'

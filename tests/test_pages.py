@@ -136,4 +136,4 @@ try:
     ok("link to set up the second factor only there", "https://git.example/2fa" in text(pages.message(brand, "en", "two_factor", "https://git.example/2fa")) and "2fa" not in text(pages.message(brand, "en", "external", "https://git.example/2fa")))
 finally:
     shutil.rmtree(T)
-ok.finish(101 if os.geteuid() else 100)
+ok.finish(102 if os.geteuid() else 101)

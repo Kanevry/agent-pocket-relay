@@ -23,13 +23,17 @@ step() { printf '\n== %s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
 cleanup() {
-  if [ -n "$APPLYING" ]; then
+  if [ "$APPLYING" = staging ]; then
+    unstage
+    printf '\ninstall.sh: STOPPED before any file of the gateway was replaced. It runs on as before. Fix the cause and run it again with --yes.\n' >&2
+  elif [ -n "$APPLYING" ]; then
+    unstage
     printf '\ninstall.sh: NOT FINISHED. Services may still run with the old settings. Fix the cause and run it again with --yes.\n' >&2
     printf 'To close the gateway until then: systemctl stop relay-sshd relay-broker\n' >&2
   fi
   if [ -n "$STAGE" ] && [ -z "$RENDER_DIR" ]; then rm -rf "$STAGE"; fi
 }
-trap cleanup EXIT
+trap cleanup EXIT; trap 'exit 130' INT TERM HUP
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -224,18 +228,41 @@ plan() {
   say; say "Open in your firewall: TCP 443 and 80 from everywhere. The relay needs nothing else."
 }
 
-copy() { # copies one file if it changed, returns 0 if it did
-  changed "$1" || return 1
-  local mode=644; if [ -x "$STAGE$1" ]; then mode=755; fi
-  mkdir -p "$(dirname "$1")"
-  install -m "$mode" -o root -g root "$STAGE$1" "$1.relay-new" || die "cannot write $1"
+# Files are replaced in two steps, so that a full disk or an interruption cannot leave half of a new version behind:
+# first every new file is written next to the old one, and only when all of them are there, they are renamed.
+unstage() {
+  local f; while IFS= read -r f; do rm -f "$f.relay-new"; done < "$STAGE/manifest"
+  rm -f /etc/relay/gitlab-token.relay-new /etc/relay/manifest.relay-new
+}
+prepare() { # SOURCE TARGET MODE
+  { mkdir -p "$(dirname "$2")" && install -m "$3" -o root -g root "$1" "$2.relay-new" && cmp -s "$1" "$2.relay-new"; } || die "cannot write $2.relay-new. Is the disk full?"
+}
+stage_files() {
+  local f mode
+  unstage   # left over from a run that was killed
+  while IFS= read -r f; do
+    changed "$f" || continue
+    mode=644; if [ -x "$STAGE$f" ]; then mode=755; fi
+    prepare "$STAGE$f" "$f" "$mode"
+  done < "$STAGE/manifest"
+  prepare "$STAGE/manifest" /etc/relay/manifest 644
+  # The token only if it is newer, otherwise a forgotten file would bring back one that was renewed since. An empty one is never kept.
+  if [ "$AUTH_MODE" = gitlab ] && [ -s "${GITLAB_TOKEN_FILE:-/nonexistent}" ] &&
+     { [ "$GITLAB_TOKEN_FILE" -nt /etc/relay/gitlab-token ] || [ ! -s /etc/relay/gitlab-token ]; }; then
+    prepare "$GITLAB_TOKEN_FILE" /etc/relay/gitlab-token 600
+  fi
+}
+copy() { # puts one prepared file in place, returns 0 if there was one
+  [ -f "$1.relay-new" ] || return 1
   mv -f "$1.relay-new" "$1" || die "cannot write $1"
   say "wrote $1"
 }
+# pages.py first: enroll.py needs it. If a run is killed in between, the old enroll.py still starts with the new pages.py.
+in_order() { grep '/pages\.py$' "$STAGE/manifest"; grep -v '/pages\.py$' "$STAGE/manifest"; }
 
 nginx_apply() { # FILE...: installs nginx files, and takes them back if nginx does not accept them
   local f backup any=$RESUME
-  backup=$(mktemp -d)
+  backup=$(mktemp -d) && [ -d "$backup" ] || die "no temporary directory. Is the disk full?"
   for f in "$@"; do if [ -f "$f" ]; then cp -p "$f" "$backup/"; fi; done
   for f in "$@"; do if copy "$f"; then any=1; fi; done
   if ! nginx -t 2>"$backup/log"; then
@@ -249,7 +276,7 @@ nginx_apply() { # FILE...: installs nginx files, and takes them back if nginx do
 
 apply() {
   local p f s try dirty='' restart=" "
-  APPLYING=1
+  APPLYING=staging
   p=$(packages)
   if [ -n "$p" ]; then
     step "Installing packages"
@@ -269,10 +296,10 @@ apply() {
   if [ -f "$UNFINISHED" ]; then
     say "the last run was not finished: restarting everything"; RESUME=1; dirty=1; restart=" ${SERVICES// /  } "
   fi
+  stage_files
   : > "$UNFINISHED"
-  if [ "$AUTH_MODE" = gitlab ] && [ -s "${GITLAB_TOKEN_FILE:-/nonexistent}" ] && [ "$GITLAB_TOKEN_FILE" -nt /etc/relay/gitlab-token ]; then
-    # only if newer, otherwise a forgotten file would bring back a token that was renewed since
-    install -m 600 -o root -g root "$GITLAB_TOKEN_FILE" /etc/relay/gitlab-token
+  APPLYING=1
+  if copy /etc/relay/gitlab-token; then
     restart="$restart relay-enroll "; say "stored the GitLab token in /etc/relay/gitlab-token, you can delete $GITLAB_TOKEN_FILE"
   fi
 
@@ -288,8 +315,8 @@ apply() {
         */sshd_config) restart="$restart relay-sshd " ;;
       esac
     fi
-  done < "$STAGE/manifest"
-  install -m 644 "$STAGE/manifest" /etc/relay/manifest
+  done < <(in_order)
+  copy /etc/relay/manifest >/dev/null
 
   if [ ! -f /etc/relay/ssh/host_ca.pub ]; then
     ssh-keygen -q -t ed25519 -N '' -C relay-host-ca -f /etc/relay/ssh/host_ca; say "created the SSH host CA"
@@ -387,7 +414,7 @@ uninstall() {
   while IFS= read -r f; do
     case "$f" in
       *..*) ;;
-      /opt/relay/*|/etc/relay/*|/usr/local/sbin/relay-*|/etc/systemd/system/relay-*|/etc/nginx/*relay-*) rm -f "$f" ;;
+      /opt/relay/*|/etc/relay/*|/usr/local/sbin/relay-*|/etc/systemd/system/relay-*|/etc/nginx/*relay-*) rm -f "$f" "$f.relay-new" ;;
     esac
   done < /etc/relay/manifest
   rm -f /etc/relay/manifest "$UNFINISHED"; rmdir /opt/relay /var/lib/relay-acme 2>/dev/null || true
@@ -405,7 +432,7 @@ if [ "$MODE" = render ]; then
   mkdir -p "$RENDER_DIR"; [ -z "$(ls -A "$RENDER_DIR")" ] || die "$RENDER_DIR is not empty"
   STAGE=$(cd "$RENDER_DIR" && pwd)
 else
-  STAGE=$(mktemp -d)
+  STAGE=$(mktemp -d) && [ -d "$STAGE" ] || { STAGE=''; die "no temporary directory. Is the disk full?"; }
 fi
 render
 case "$MODE" in

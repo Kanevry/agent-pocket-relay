@@ -16,6 +16,7 @@ jobs:
           for f in server/gateway/* client/linux/pocket-relay tests/*.py; do python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f"; done
           python3 -c 'import yaml; yaml.safe_load(open("docs/examples/cloud-init.yaml"))'
       - run: shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh tests/*.sh
+      - run: tests/test_tmpdir.sh
       - run: tests/test_install.sh
       - run: tests/test_install_run.sh
       - run: python3 tests/test_broker.py
@@ -28,6 +29,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: tests/test_tmpdir.sh
       - run: tests/test_macos_client.sh
       - run: /usr/bin/perl tests/test_macos_filter.pl  # the perl the client uses
       - run: python3 tests/test_macos_filter.py

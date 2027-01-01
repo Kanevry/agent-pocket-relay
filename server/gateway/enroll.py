@@ -78,8 +78,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+SCOPES = "the GitLab application needs the scopes openid and read_user, see docs/configuration.md"
 NO_ANSWER = (OSError, ValueError, AttributeError, http.client.HTTPException)
 http_client = urllib.request.build_opener(NoRedirect)
+
+
+def lacks_scope(error):
+    """Does GitLab itself say so (RFC 6750)? Other refusals have other reasons, for example an address it has locked out."""
+    try:
+        return "insufficient_scope" in (error.headers.get("WWW-Authenticate") or "") + error.read(2000).decode("utf-8", "replace")
+    except NO_ANSWER:
+        return False
 
 
 class GitLab:
@@ -164,7 +173,12 @@ class GitLab:
             if DENY_EXTERNAL and user.get("external") is not False:
                 return "external"
             return None
-        except NO_ANSWER:
+        except NO_ANSWER as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403):
+                if lacks_scope(e):
+                    log(f"GitLab refuses to answer about the account (HTTP {e.code}): {SCOPES}")
+                    return "setup"
+                log(f"GitLab refuses to answer about the account (HTTP {e.code}), and not because of a missing scope")
             return "no_answer"
         finally:
             try:
@@ -237,7 +251,10 @@ def check_people():
         asked = time.monotonic()
         answer = provider.check(subject)
         if answer:
+            new = asked - confirmed.get(subject, -GRACE_S) >= GRACE_S  # after a restart or a long outage
             confirmed[subject] = asked
+            if new:
+                write_lists()  # do not let people wait for the next round
         elif answer is False:
             with lock:
                 n = db.execute("UPDATE machines SET blocked='not a member' WHERE subject=? AND blocked IS NULL",
@@ -331,24 +348,31 @@ def finish(d):
         old = db.execute("SELECT * FROM machines WHERE key=?", (r["key"],)).fetchone()
         if person_blocked(subject, r["key"]):
             raise Refused(403, "blocked by the operator")
+        stale = None
         if old and old["subject"] != subject:
             if provider.owns(old["subject"]):
                 raise Refused(403, "this key belongs to somebody else")
+            stale, old = old["id"], None
+        out = blocked_ports() or ()  # computers blocked by the operator do not use up a place
+        others = [m for m in db.execute("SELECT id FROM machines WHERE subject=? AND key!=? AND blocked IS NULL AND until>?",
+                                        (subject, r["key"], now)) if str(port_of(m["id"])) not in out]
+        if len(others) >= PER_PERSON:
+            raise Refused(403, f"at most {PER_PERSON} computers per person")
+        # Every refusal above comes before the first change, so none leaves a transaction open.
+        if stale:
             # From before a change of AUTH_MODE or GITLAB_URL, valid for nobody now. Never hand on its port or address:
             # a public key proves nothing, and the old computer may still be trying to connect.
-            db.execute("DELETE FROM machines WHERE id=?", (old["id"],))
-            old = None
-        others = db.execute("SELECT count(*) FROM machines WHERE subject=? AND key!=? AND blocked IS NULL AND until>?",
-                            (subject, r["key"], now)).fetchone()[0]
-        if others >= PER_PERSON:
-            raise Refused(403, f"at most {PER_PERSON} computers per person")
+            db.execute("DELETE FROM machines WHERE id=?", (stale,))
         path = "/r/" + secrets.token_urlsafe(32)
         keep = bool(old) and old["blocked"] != "left" and d.get("new_address") is not True  # renewal: the phone stays paired
-        db.execute("""INSERT INTO machines(subject,person,name,key,route,since,until) VALUES(?,?,?,?,?,?,?)
-            ON CONFLICT(key) DO UPDATE SET name=excluded.name, route=excluded.route, since=excluded.since,
-            until=excluded.until, blocked=NULL""",
-                   (subject, person, r["name"], r["key"], old["route"] if keep else sha(path), now, now + VALID_S))
-        port = port_of(db.execute("SELECT id FROM machines WHERE key=?", (r["key"],)).fetchone()[0])
+        route = old["route"] if keep else sha(path)
+        if old:  # not an INSERT that turns into an UPDATE: that would use up a port number each time
+            db.execute("UPDATE machines SET name=?, route=?, since=?, until=?, blocked=NULL WHERE id=?",
+                       (r["name"], route, now, now + VALID_S, old["id"]))
+            port = port_of(old["id"])
+        else:
+            port = port_of(db.execute("INSERT INTO machines(subject,person,name,key,route,since,until) VALUES(?,?,?,?,?,?,?)",
+                                      (subject, person, r["name"], r["key"], route, now, now + VALID_S)).lastrowid)
         if port > LAST_PORT:
             db.rollback()
             raise Refused(503, "no free port left")
@@ -458,6 +482,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     and hmac.compare_digest(sha(cookie), r["cookie"]))
             if good:
                 r["stage"] = "checking"
+        if good and q.get("error") == "invalid_scope":
+            r["stage"] = "failed"
+            log(f"GitLab refuses the sign-in: {SCOPES}")
+            return self.message("setup")
         if not good or "code" not in q:
             return self.message("cancelled")
         try:

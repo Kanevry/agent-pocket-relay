@@ -3,7 +3,7 @@
 # no Orca, no ssh. The rules themselves are in test_macos_filter.py.
 use strict; use warnings; use FindBin; use Socket; use IO::Handle; use IO::Select; use File::Temp 'tempdir'; use JSON::PP; use MIME::Base64; use POSIX ':sys_wait_h'; use Time::HiRes qw(sleep time);
 my $source = $ENV{POCKET_RELAY_SOURCE} // "$FindBin::Bin/.."; require "$source/client/macos/filter.pl";
-$SIG{PIPE} = 'IGNORE'; my ($n, $failed, $expected) = (0, 0, 54); my $tmp = tempdir(CLEANUP => 1);
+$SIG{PIPE} = 'IGNORE'; my ($n, $failed, $expected) = (0, 0, 55); my $tmp = tempdir(CLEANUP => 1);
 sub ok { my ($what, $ok) = @_; $n++; $failed++ unless $ok; print $ok ? ' ok   ' : 'FAIL  ', "$what\n" }
 sub pair { socketpair(my $a, my $b, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or die; $_->autoflush(1), $_->blocking(0) for $a, $b; ($a, $b) }
 sub frame { my ($op, $data, %o) = @_; my $l = length $data; my $m = "\1\2\3\4";
@@ -79,16 +79,23 @@ for my $kind ('400', '503') { my $r = eval { $s = fresh(); $s->{absent} = 1; say
 
 # ---- Life with ssh: a script takes its place, a socket pair the place of the listener
 { package Pretend; our @ISA = 'IO::Handle'; sub sockport { 54321 } }
+# Every life gets a process group of its own, so that all of it can be ended and counted, also after a failure or Ctrl-C.
+my ($me, %groups) = ($$);
+sub gone { my ($group) = @_; kill KILL => -$group; for (1 .. 60) { return 1 if !kill 0 => -$group; sleep 0.05 } 0 }
+END { if ($me && $$ == $me) { my $code = $?; gone($_) for keys %groups; $? = $code } }
+$SIG{$_} = sub { exit 130 } for qw(INT TERM HUP);
 sub life { my ($name, $script, $act) = @_; my $dir = "$tmp/$name"; mkdir $dir; open my $f, '>', "$dir/ssh" or die; print $f "#!/bin/sh\necho \$\$ > '$dir/pid'; echo \"\$@\" > '$dir/args'\n$script\n"; close $f; chmod 0755, "$dir/ssh";
-  my $pid = fork // die; if (!$pid) { my ($l, $keep) = pair(); no warnings 'redefine'; no strict 'refs'; *{'main::listener'} = sub { bless $l, 'Pretend' }; main::main(6768, "$dir/state", '--', "$dir/ssh", '-R', '127.0.0.1:20101:127.0.0.1:{FILTER}'); POSIX::_exit(99) }
+  my $pid = fork // die; if (!$pid) { setpgrp(0, 0); $SIG{$_} = 'DEFAULT' for qw(INT TERM HUP); my ($l, $keep) = pair(); no warnings 'redefine'; no strict 'refs'; *{'main::listener'} = sub { bless $l, 'Pretend' }; main::main(6768, "$dir/state", '--', "$dir/ssh", '-R', '127.0.0.1:20101:127.0.0.1:{FILTER}'); POSIX::_exit(99) }
+  $groups{$pid} = 1;
   my $read = sub { open my $g, '<', "$dir/$_[0]" or return ''; local $/; my $c = <$g> // ''; $c =~ s/\n\z//; $c };
   my $end = time + 5; sleep 0.05 until ($read->('args') && $read->('state')) || time > $end || $script eq 'exit 3'; my %r = (args => $read->('args'), state => $read->('state'), pid => $pid);
   $act->($pid) if $act; $end = time + 8; my $w = 0; while (time < $end) { $w = waitpid $pid, WNOHANG; last if $w; sleep 0.05 } $r{code} = $w == $pid ? $? >> 8 : 'still running'; kill KILL => $pid if !$w;
-  $r{left} = kill 0 => $read->('pid'); $r{file} = -e "$dir/state"; \%r }
+  $r{left} = kill 0 => $read->('pid'); $r{file} = -e "$dir/state"; delete $groups{$pid} if gone($pid); \%r }
 my $r = life('term', 'exec sleep 30', sub { kill TERM => $_[0] });
 ok('ssh gets the port of the filter', $r->{args} eq '-R 127.0.0.1:20101:127.0.0.1:54321'); ok('the state names filter, port and no phones', $r->{state} eq "$r->{pid} 6768 0 0");
 ok('filter is asked to end: ssh ends as well, the state is gone', $r->{code} eq '0' && !$r->{left} && !$r->{file});
 $r = life('gone', 'exit 3'); ok('ssh ends: the filter ends with its code', $r->{code} eq '3' && !$r->{file});
 $r = life('stubborn', "trap '' TERM; while :; do sleep 1; done", sub { kill TERM => $_[0] }); ok('ssh does not listen: ended by force', $r->{code} eq '0' && !$r->{left});
 { my $said = `/usr/bin/perl '$source/client/macos/filter.pl' 22 '$tmp/x' -- ssh '{FILTER}' 2>&1`; my $code = $? >> 8; my $more = `/usr/bin/perl '$source/client/macos/filter.pl' 6768 '$tmp/x' -- ssh 2>&1`; ok('without a proper port or without {FILTER} it does not start', $code && $? && "$said$more" =~ /Usage.*Usage/s) }
+ok('no process of this test is left', !%groups);
 print $n - $failed, " of $n passed\n"; if ($n != $expected) { print "FAIL  $expected checks expected\n"; exit 1 } exit($failed > 0);

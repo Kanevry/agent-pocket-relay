@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -97,6 +98,9 @@ def test_stolen_laptop():
         result = g.admin("block", str(other), ss=ss)
         ok(f"block, {what}: error, no success message", result.returncode == 1 and "NOT DONE" in result.stderr and not result.stdout
            and str(other) in os.listdir(g.etc + "/blocked"))
+    begin = time.time()
+    result = g.admin("block", str(other), ss="exec sleep 60", limit=56)
+    ok("block, ss hangs: error within a minute, no success message", time.time() - begin < 55 and result.returncode == 1 and "NOT DONE" in result.stderr and not result.stdout)
     g.admin("unblock", str(other))
     stop(g.process)
     os.rename(g.data + "/relay.db", g.data + "/gone")
@@ -162,6 +166,61 @@ def test_changed_provider():
     return port
 
 
+def test_limit():
+    g = gateway(MACHINES_PER_PERSON=2)
+    person(7)
+    first, second = enrol(1)[1], enrol(2)[1]
+    g.admin("block", str(first["port"]))
+    g.admin("unblock", str(second["port"]))
+    ok("limit: a computer blocked by the operator does not use up a place", enrol(3)[0] == 200)
+    ok("limit: it still holds for the others", enrol(4)[0] == 403)
+    said = g.admin("unblock", str(first["port"])).stdout
+    ok("unblock names the computers that are valid as well", f"Still valid as well: {second['port']} " in said and "MACHINES_PER_PERSON" in said)
+    person(8)
+    port = enrol(5)[1]["port"]
+    renewed = [enrol(5)[1]["port"] for _ in range(3)]
+    person(9)
+    ok("renewals keep their port and use up no other", renewed == [port] * 3 and enrol(6)[1]["port"] == port + 1)
+
+    g = gateway("code")
+    finish(new(1), invite(g))
+    g.mode = "gitlab"
+    g.start(MACHINES_PER_PERSON=1, WRITE_S=60, CHECK_S=60)
+    person(7)
+    ok("limit: reached by another computer", enrol(2)[0] == 200 and enrol(1)[0] == 403)
+    db = sqlite3.connect(g.data + "/relay.db", timeout=0.5)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        free = True
+    except sqlite3.OperationalError:
+        free = False
+    ok("limit: the refusal leaves the database free for others", free)
+    ok("limit: the refusal changes nothing", db.execute("SELECT count(*) FROM machines").fetchone()[0] == 2)
+    db.close()
+
+
+def test_hanging_ps():
+    """Two tunnels that are not valid. `ps` hangs for the first one; the second has to end all the same."""
+    g = gateway()
+    first, second = tunnels = sorted((subprocess.Popen(["sleep", "60"]) for _ in range(2)), key=lambda p: p.pid)
+    for p in tunnels:
+        os.makedirs(f"{g.etc}/proc/{p.pid}")
+        g.write(f"proc/{p.pid}/cgroup", "0::/system.slice/relay-sshd.service\n")
+    line = "echo 'LISTEN 0 128 127.0.0.1:%d 0.0.0.0:* users:((\"sshd\",pid=%d,fd=7))'\n"
+    g.write("ss", "#!/bin/sh\n" + line % (25551, first.pid) + line % (25552, second.pid))
+    g.write("ps", f"#!/bin/sh\n[ \"$4\" != {first.pid} ] || exec sleep 60\necho sshd\n")
+    for name in ("ss", "ps"):
+        os.chmod(f"{g.etc}/{name}", 0o755)
+    enforcer = subprocess.Popen([sys.executable, "-I", GATEWAY + "/relay-admin", "enforce"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                                env={"DATA_DIR": g.data, "ETC_DIR": g.etc, "PROC_DIR": g.etc + "/proc", "PATH": g.etc + ":" + os.environ["PATH"]})
+    try:
+        ok("ps hangs for one tunnel: the next one is ended all the same", wait_for(lambda: second.poll() is not None, 10) and first.poll() is None)
+    finally:
+        os.killpg(enforcer.pid, signal.SIGKILL)
+        enforcer.wait()
+        stop(*tunnels)
+
+
 def test_lesser():
     g = gateway()
     person(7)
@@ -219,11 +278,23 @@ def test_account_rules():
     fake.update(user=good, member=404)
     ok("rules on: only not a member: refused", browser(new(2)) == (403, None) and "not enabled yet" in browser.page)
     fake.update(member=200)
+    fake.update(user=good, profile=403)
+    ok("GitLab application without read_user: refused, and the page says it is a setting", browser(new(2)) == (502, None) and "not set up completely" in browser.page)
+    fake.update(why="forbidden")
+    ok("GitLab refuses for another reason: not blamed on the setting", browser(new(2)) == (503, None) and "GitLab did not answer" in browser.page)
+    fake.update(profile=500, why="insufficient_scope")
+    ok("GitLab is down at that moment: an outage, not a setting", browser(new(2)) == (503, None) and "GitLab did not answer" in browser.page)
+    fake.update(profile=200)
+    ok("GitLab refuses the scopes at once: a setting as well", browser(new(2), error="invalid_scope") == (502, None) and "not set up completely" in browser.page)
+    ok("the person cancels: no talk of settings", browser(new(2), error="access_denied") == (400, None) and "not set up" not in browser.page)
+    gateways[-1].process.terminate()
+    said = gateways[-1].process.stdout.read()
+    ok("the log names the missing scope, twice, and no token", said.count("read_user") == 2 and "personal" not in said.replace("personal token could", ""))
     fake["user"] = {}
 
 
 try:
-    for test in (test_block, test_stolen_laptop, test_removed_person, test_changed_provider, test_lesser, test_account_rules):
+    for test in (test_block, test_stolen_laptop, test_removed_person, test_changed_provider, test_limit, test_hanging_ps, test_lesser, test_account_rules):
         try:
             test()
         except Exception as e:  # against an old copy the rest should still run
@@ -231,4 +302,4 @@ try:
         fake.update(member=200, cut=(), refuse=(), user={}, state="active", nonce=None)
 finally:
     stop(*(g.process for g in gateways))
-ok.finish(58)
+ok.finish(73)

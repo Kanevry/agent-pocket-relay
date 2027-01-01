@@ -79,6 +79,8 @@ Do not switch to `PROFILE=websocket` for this. That turns off the whole check.
 
 **The page looks plain although there is a logo:** `sudo ./install.sh --check` says what is wrong with the files in `/etc/relay/branding`. After a correction: `sudo systemctl restart relay-enroll`.
 
+**"This relay is not set up completely":** the GitLab application lacks a scope. It needs `openid` and `read_user`, see [GitLab](configuration.md#gitlab).
+
 **"GitLab did not answer":** the account is not refused. GitLab was silent when the gateway asked. Try again in a few minutes, and look at `journalctl -u relay-enroll`.
 
 ## Installer

@@ -106,11 +106,14 @@ font-variant-numeric:tabular-nums slashed-zero;-webkit-user-select:all;user-sele
 .button:hover{text-decoration:underline;text-underline-offset:.2em}
 :focus-visible{outline:3px solid var(--text);outline-offset:3px}
 .heard{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%%);white-space:nowrap;user-select:none;-webkit-user-select:none}
-@media(max-width:26rem){body{padding-top:1rem;line-height:1.5}header{margin-bottom:1.1rem}header svg{width:4.25rem}h1{margin-bottom:.6rem}.warning{margin:.9rem 0;padding:.7rem 1rem .8rem}
+@media(max-width:26rem){body{padding-top:1rem;line-height:1.5}header{margin-bottom:1.1rem}header svg{width:6rem}h1{margin-bottom:.6rem}.warning{margin:.9rem 0;padding:.7rem 1rem .8rem}
 .code{margin:.9rem 0 .4rem;font-size:min(12.5vw,3.25rem)}.code span{padding:.32em .2em;letter-spacing:0}
 .row .button{padding:.5rem 1rem}.row p{font-size:1rem;line-height:1.35}}
 @media(forced-colors:active){.button,.code span{border:2px solid}}"""
 # --- design: end
+TEXTS["setup"] = (502, {
+    "en": ("This relay is not set up completely", "It is not your fault. The people who run it have to change a setting in GitLab. {contact}"),
+    "de": ("Dieses Relay ist noch nicht fertig eingerichtet", "Es liegt nicht an dir. Wer es betreibt, muss in GitLab eine Einstellung ändern. {contact}")})
 POLICY = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 COPY_POLICY = POLICY.replace("; style", f"; script-src 'sha256-{base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()}'; style")
 

@@ -31,7 +31,7 @@ ETC = os.environ.get("ETC_DIR", "/etc/relay")
 BLOCKED = ETC + "/blocked"
 SSH = ETC + "/ssh"
 PROC = os.environ.get("PROC_DIR", "/proc")
-INTERVAL_S, INVITE_S, CERT_DAYS = 3, 600, 3650
+INTERVAL_S, LOOK_S, INVITE_S, CERT_DAYS = 3, 3, 600, 3650
 
 
 def fail(message):
@@ -42,10 +42,24 @@ def run(*command, **options):
     return subprocess.run(command, capture_output=True, text=True, **options)
 
 
+def look(*command):
+    """Like run, but never waits for long: a program that hangs must not keep the enforcer or a block from going on.
+
+    Not with subprocess.run(timeout=...): that still waits for the program to end, which one stuck in the kernel never does."""
+    p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        out = p.communicate(timeout=LOOK_S)[0]
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.stdout.close()
+        raise OSError(f"{command[0]} does not answer") from None
+    return subprocess.CompletedProcess(command, p.returncode, out)
+
+
 def listeners():
     """{port: {pid, ...}} for every loopback listener in the tunnel range."""
     found = {}
-    result = run("ss", "-Hltnp")
+    result = look("ss", "-Hltnp")
     if result.returncode:
         raise OSError("ss failed")
     for line in result.stdout.splitlines():
@@ -67,14 +81,16 @@ def is_tunnel(pid):
 def end_tunnel(port, pids):
     """End the sshd session holding this port. Newer OpenSSH calls that process sshd-session."""
     ended = False
-    for pid in pids:
-        name = os.path.basename(run("ps", "-o", "comm=", "-p", str(pid)).stdout.split(":")[0].strip())
-        if name in ("sshd", "sshd-session") and is_tunnel(pid):
-            try:
+    for pid in sorted(pids):
+        try:  # trouble with one process must not protect the others
+            name = os.path.basename(look("ps", "-o", "comm=", "-p", str(pid)).stdout.split(":")[0].strip())
+            if name in ("sshd", "sshd-session") and is_tunnel(pid):
                 os.kill(pid, signal.SIGTERM)
                 ended = True
-            except ProcessLookupError:
-                pass
+        except ProcessLookupError:
+            pass
+        except OSError as e:
+            print(f"port {port}, process {pid}: not ended ({e})", file=sys.stderr, flush=True)
     if ended:
         print(f"tunnel on port {port} ended", flush=True)
 
@@ -134,7 +150,7 @@ def print_person(args):
 def connected(ports):
     """Ports from this set that are open or have an open connection, whoever holds it. Seeing nothing at all is an error:
     something always listens on a server, at least nginx or sshd."""
-    result = run("ss", "-Htna")
+    result = look("ss", "-Htna")
     lines = [line for line in result.stdout.splitlines() if line.startswith(("LISTEN ", "ESTAB "))]
     if result.returncode or not any(line.startswith("LISTEN ") for line in lines):
         raise OSError("ss shows nothing")
@@ -198,6 +214,9 @@ def unblock(args):
         os.remove(f"{BLOCKED}/{port}")
         still.remove(port)
         print(f"unblocked: {port}. If it is still enrolled, the computer reconnects by itself.")
+        more = sorted((set(found[1]) - {port}) & valid_ports())
+        if more:  # blocked ones do not count towards the limit, so others may have been enrolled in the meantime
+            print(f"Still valid as well: {' '.join(map(str, more))}. Together this can be more than MACHINES_PER_PERSON.")
     print("The person may enrol again." + (f" Still blocked: {' '.join(map(str, sorted(still)))}" if still else ""))
 
 

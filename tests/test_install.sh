@@ -3,7 +3,10 @@
 # Installing for real is covered by tests/install-smoke.sh on a disposable Ubuntu machine.
 # shellcheck disable=SC2319  # $? of a condition is exactly what is meant here
 set -u
-I="$(cd "$(dirname "$0")/.." && pwd)/server/install.sh"; T=$(mktemp -d); n=0; failed=0
+I="$(cd "$(dirname "$0")/.." && pwd)/server/install.sh"; n=0; failed=0
+# shellcheck source=/dev/null
+. "$(dirname "$0")/tmpdir.sh" || exit 1   # sets T
+trap end_test EXIT
 ok() { n=$((n + 1)); if [ "$2" = 0 ]; then echo " ok   $1"; else echo "FAIL  $1"; failed=$((failed + 1)); fi; }
 render() { # NAME, configuration on stdin
   cat > "$T/$1.env"; /bin/bash "$I" --render "$T/$1" --config "$T/$1.env" > "$T/$1.out" 2>&1
