@@ -15,7 +15,8 @@ jobs:
         run: |
           for f in server/gateway/* client/linux/pocket-relay tests/*.py; do python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f"; done
           python3 -c 'import yaml; yaml.safe_load(open("docs/examples/cloud-init.yaml"))'
-      - run: shellcheck server/install.sh client/macos/pocket-relay client/macos/build-app.sh tests/*.sh
+      # Ubuntu ships shellcheck 0.9.0. These two are hints there, not faults, and newer versions no longer give them for this code.
+      - run: shellcheck -e SC2015,SC2317 server/install.sh client/macos/pocket-relay client/macos/build-app.sh tests/*.sh
       - run: tests/test_tmpdir.sh
       - run: tests/test_install.sh
       - run: tests/test_install_run.sh
